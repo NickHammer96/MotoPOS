@@ -183,26 +183,51 @@ Muốn tên miền riêng cho cửa hàng phụ tùng (VD: `phutungabc.vn`): mua
 Script dừng (`stop-motopos.ps1`) chỉ dừng đúng MotoPOS, không ảnh hưởng MedPOS và ngược lại.
 
 
+
 ## Bật nhập kho bằng giọng nói (AI miễn phí)
 
-Tính năng dùng **Groq** – có **gói miễn phí**, không cần thẻ thanh toán:
-- Nhận diện giọng nói: **Whisper large-v3** (hỗ trợ tiếng Việt).
-- Tách dữ liệu thành JSON: **gpt-oss-120b** (model GPT mã nguồn mở của OpenAI).
+Có 3 dịch vụ AI **miễn phí** (không cần thẻ thanh toán). Chỉ cần **một** cái là chạy được; khai báo nhiều cái thì khi cái đầu bị lỗi hoặc hết lượt miễn phí, phần mềm **tự chuyển** sang cái tiếp theo.
 
-> OpenAI GPT-4o Transcribe **không có gói miễn phí** nên bị chặn mặc định. Phần mềm chỉ cho dùng nhà cung cấp miễn phí, trừ khi bạn tự đặt `AI_ALLOW_PAID=1`.
+| Dịch vụ | Cần gì | Ghi chú |
+|---|---|---|
+| **Google Gemini** (khuyên dùng) | Tài khoản Google | Một model vừa nghe vừa phân tích. Gói miễn phí có giới hạn lượt mỗi phút/ngày |
+| **Cloudflare Workers AI** | Tài khoản Cloudflare (đang dùng cho tên miền) | Whisper + Llama 3.3. Miễn phí 10.000 "neuron" mỗi ngày (ước tính khoảng 8 phút ghi âm/ngày) |
+| **Groq** | Tài khoản Groq | Whisper + gpt-oss. Dùng khi trang Groq hoạt động bình thường |
 
-**Cách bật:**
-1. Vào https://console.groq.com, đăng ký tài khoản (bằng Google hoặc email).
-2. Vào **API Keys → Create API Key**, đặt tên (VD: `motopos`), bấm tạo, rồi **sao chép khóa** (dạng `gsk_...`). Khóa chỉ hiện một lần.
-3. Trên máy chạy MotoPOS, mở `config.env` bằng Notepad và thêm dòng:
+> OpenAI GPT-4o Transcribe **không có gói miễn phí** nên bị chặn. Phần mềm chỉ dùng dịch vụ trả phí nếu bạn tự đặt `AI_ALLOW_PAID=1`.
+
+### Cách 1: Google Gemini (khuyên dùng)
+1. Mở https://aistudio.google.com/apikey, đăng nhập bằng tài khoản Google.
+2. Bấm **Create API key** (Tạo khóa API). Nếu được hỏi chọn dự án, chọn dự án có sẵn hoặc tạo mới.
+3. Sao chép khóa (dạng `AIza...`).
+4. Mở `config.env` của MotoPOS bằng Notepad, thêm dòng:
    ```
-   GROQ_API_KEY=gsk_...khóa của bạn...
+   GEMINI_API_KEY=AIza...khóa của bạn...
    ```
-4. Khởi động lại MotoPOS (chạy file dừng rồi file bật).
-5. Vào **Nhập hàng → 🎤 Nhập bằng giọng nói** để thử.
+5. **Không bật thanh toán (Billing)** cho dự án đó, để luôn ở gói miễn phí.
 
-**Lưu ý:**
-- Khóa API chỉ nằm trong `config.env` trên máy chủ, không bao giờ gửi ra trình duyệt, không có trong mã nguồn trên GitHub. **Không gửi khóa cho ai.** Nếu lộ, vào console.groq.com xóa khóa đó và tạo khóa mới.
-- Gói miễn phí có giới hạn số lần dùng mỗi phút / mỗi ngày (đủ cho nhập hàng hằng ngày). Khi vượt, phần mềm báo "thử lại sau ít phút".
-- Đoạn ghi âm và danh sách tên hàng của chi nhánh được gửi tới Groq để xử lý. Không gửi thông tin khách hàng, doanh thu hay mật khẩu.
-- Đổi model: đặt `AI_STT_MODEL` / `AI_LLM_MODEL` trong `config.env` (xem `config.env.example`). Thêm nhà cung cấp khác: sửa `server/src/ai/providers.js`.
+> Lưu ý quyền riêng tư: ở gói miễn phí, Google có thể dùng nội dung gửi lên (đoạn ghi âm, tên hàng) để cải thiện sản phẩm của họ. Phần mềm **không** gửi thông tin khách hàng, doanh thu hay mật khẩu. Nếu không muốn, dùng Cloudflare.
+
+### Cách 2: Cloudflare Workers AI (dùng tài khoản Cloudflare sẵn có)
+1. Vào https://dash.cloudflare.com, mở trang tài khoản. Sao chép **Account ID** (ở cột bên phải trang Overview của tên miền, hoặc trên thanh địa chỉ: `dash.cloudflare.com/<Account ID>/...`).
+2. Bấm biểu tượng người ở góc phải → **My Profile** → **API Tokens** → **Create Token**.
+3. Chọn mẫu **Workers AI** → **Use template** → **Continue to summary** → **Create Token**. Sao chép token.
+   **Đây là token mới, khác token của Cloudflare Tunnel.** Không dùng lại token tunnel.
+4. Thêm vào `config.env`:
+   ```
+   CLOUDFLARE_ACCOUNT_ID=...Account ID...
+   CLOUDFLARE_API_TOKEN=...token vừa tạo...
+   ```
+
+### Cách 3: Groq
+Lấy khóa tại https://console.groq.com/keys rồi thêm `GROQ_API_KEY=gsk_...` vào `config.env`.
+
+### Sau khi thêm khóa
+1. Khởi động lại MotoPOS (chạy file dừng rồi file bật).
+2. Vào **Nhập hàng → 🎤 Nhập bằng giọng nói**. Dòng chữ nhỏ dưới nút 🎤 cho biết đang dùng dịch vụ nào và dịch vụ dự phòng.
+
+Thứ tự mặc định: Gemini → Cloudflare → Groq (cái nào có khóa thì dùng). Muốn đổi thứ tự, thêm dòng `AI_PROVIDER=cloudflare,gemini`.
+
+**Bảo mật:** khóa chỉ nằm trong `config.env` trên máy chủ, không gửi ra trình duyệt, không có trong mã nguồn trên GitHub. **Không gửi khóa cho ai.** Nếu lộ, xóa khóa đó trên trang của dịch vụ và tạo khóa mới.
+
+**Đổi model:** xem `config.env.example` (`AI_GEMINI_LLM_MODEL`, `AI_CLOUDFLARE_LLM_MODEL`...). Thêm dịch vụ khác: sửa `server/src/ai/providers.js`.

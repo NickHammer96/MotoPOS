@@ -30,7 +30,7 @@ interface Analysis {
   supplier_match: { id: number; name: string } | null;
   notes: string | null;
 }
-interface Status { enabled: boolean; reason: string | null; provider: string | null; free: boolean | null; sttModel: string | null; llmModel: string | null; maxSeconds: number; example: string }
+interface Status { enabled: boolean; reason: string | null; provider: string | null; free: boolean | null; sttModel: string | null; llmModel: string | null; fallbacks?: string[]; maxSeconds: number; example: string }
 
 interface Row {
   key: string;
@@ -60,6 +60,36 @@ const toLite = (p: Product): ProductLite => ({
 });
 const capitalize = (s: string | null) => (s ? s.charAt(0).toLocaleUpperCase('vi') + s.slice(1) : '');
 const factorOf = (p: ProductLite | null, unit: string) => p?.units.find((u) => u.unit_name === unit)?.factor || 1;
+
+/**
+ * Đổi file ghi âm (webm/mp4 của trình duyệt) sang WAV 16 kHz một kênh – định dạng mọi dịch vụ AI đều nhận,
+ * dung lượng nhỏ (2 phút ≈ 3,8 MB). Trình duyệt không hỗ trợ thì gửi nguyên file gốc.
+ */
+async function toWav16k(blob: Blob): Promise<Blob> {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+    ctx.close();
+    const rate = 16000;
+    const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * rate), rate);
+    const src = off.createBufferSource();
+    src.buffer = decoded;
+    src.connect(off.destination);
+    src.start();
+    const pcm = (await off.startRendering()).getChannelData(0);
+    const buf = new ArrayBuffer(44 + pcm.length * 2);
+    const v = new DataView(buf);
+    const str = (o: number, s: string) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+    str(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+    v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+    return new Blob([buf], { type: 'audio/wav' });
+  } catch {
+    return blob;
+  }
+}
 
 function pickMime() {
   const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
@@ -130,7 +160,8 @@ export default function VoicePurchase() {
     if (blob.size < 1000) return setError('Đoạn ghi âm quá ngắn, hãy thử lại.');
     setBusy('transcribe');
     try {
-      const r = await api.upload<{ text: string }>(`/voice-intake/transcribe?branch_id=${branchId}`, blob);
+      const wav = await toWav16k(blob);
+      const r = await api.upload<{ text: string }>(`/voice-intake/transcribe?branch_id=${branchId}`, wav);
       if (!r.text) throw new Error('Không nghe được nội dung, hãy nói lại rõ hơn.');
       const text = transcript ? `${transcript.trim()}\n${r.text}` : r.text; // nói thêm → nối tiếp
       setTranscript(text);
@@ -253,8 +284,9 @@ export default function VoicePurchase() {
         <h2>🎤 Nhập kho bằng giọng nói</h2>
         <div className="alert">{status.reason}</div>
         <p className="muted">
-          Chủ cửa hàng cần thêm khóa API miễn phí của Groq vào file <code>config.env</code> trên máy chạy phần mềm
-          (dòng <code>GROQ_API_KEY=...</code>) rồi khởi động lại. Xem hướng dẫn trong file <code>HUONG-DAN-CAI-DAT.md</code>.
+          Chủ cửa hàng cần thêm khóa AI miễn phí vào file <code>config.env</code> trên máy chạy phần mềm
+          (Google Gemini, Cloudflare Workers AI hoặc Groq) rồi khởi động lại. Xem mục "Bật nhập kho bằng giọng nói"
+          trong file <code>HUONG-DAN-CAI-DAT.md</code>.
         </p>
         <Link to="/purchases/new" className="btn">Nhập hàng bằng tay</Link>
       </div>
@@ -288,7 +320,13 @@ export default function VoicePurchase() {
             <div className="small muted" style={{ marginTop: 4 }}>
               Ví dụ: “{status?.example}”
             </div>
-            {status && <div className="small muted" style={{ marginTop: 2 }}>AI: {status.provider} · {status.sttModel} + {status.llmModel}</div>}
+            {status && (
+              <div className="small muted" style={{ marginTop: 2 }}>
+                AI: {status.provider} · {status.sttModel === status.llmModel ? status.sttModel : `${status.sttModel} + ${status.llmModel}`}
+                {status.fallbacks?.length ? ` · dự phòng: ${status.fallbacks.join(', ')}` : ''}
+              </div>
+            )}
+
           </div>
         </div>
         <div className="field" style={{ marginTop: 12 }}>

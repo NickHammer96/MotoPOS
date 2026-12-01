@@ -12,7 +12,7 @@
 | **Bán hàng (POS)** | Tìm theo tên / mã phụ tùng / hãng / dòng xe / mã vạch, **gõ không dấu vẫn tìm được**, nhiều từ khóa cùng lúc (VD: *má phanh vision*); bán phụ tùng và **dịch vụ (tiền công)** trên cùng hóa đơn; nhiều đơn vị (Cái/Hộp/Thùng); khách hàng, giảm giá, tiền thừa, in hóa đơn kèm ghi chú (biển số, bảo hành). Phím tắt: `F3` tìm hàng, `F9` thanh toán |
 | **Hàng hóa** | Mã phụ tùng/OEM, hãng, dòng xe lắp được, vị trí kệ, nhóm hàng, đơn vị quy đổi, tồn tối thiểu; lọc theo hãng, nhóm, còn hàng / sắp hết / hết hàng / dịch vụ; xem tồn kho theo từng đợt nhập |
 | **Nhập hàng** | Tạo, sửa, hủy phiếu nhập; theo đơn vị bất kỳ; ghi nhận công nợ nhà cung cấp |
-| **Nhập kho bằng giọng nói** | Đọc nhiều mặt hàng một lần → AI (Groq miễn phí: Whisper + gpt-oss) tách tên, mã, số lượng, đơn vị, giá → đối chiếu danh mục, gợi ý khi tên chưa chính xác, tạo hàng mới → người dùng kiểm tra, sửa rồi xác nhận. Kho chỉ thay đổi khi xác nhận. Khóa API chỉ ở máy chủ |
+| **Nhập kho bằng giọng nói** | Đọc nhiều mặt hàng một lần → AI miễn phí (Google Gemini / Cloudflare Workers AI / Groq, tự chuyển dự phòng khi một dịch vụ lỗi) tách tên, mã, số lượng, đơn vị, giá → đối chiếu danh mục, gợi ý khi tên chưa chính xác, tạo hàng mới → người dùng kiểm tra, sửa rồi xác nhận. Kho chỉ thay đổi khi xác nhận. Khóa API chỉ ở máy chủ |
 | **Hóa đơn** | Lọc theo ngày/trạng thái, xem chi tiết, hủy hóa đơn (tự hoàn kho) |
 | **Khách hàng / Nhà cung cấp** | Danh sách, thêm/sửa, ghi chú xe của khách, lịch sử mua hàng, tổng mua và công nợ |
 | **Báo cáo** | Doanh thu, giá vốn, lợi nhuận gộp theo ngày, theo hàng hóa, theo chi nhánh, theo phương thức thanh toán |

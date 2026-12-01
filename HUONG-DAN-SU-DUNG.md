@@ -208,4 +208,4 @@ Mẹo:
 - Nói kèm **dòng xe** (VD: *má phanh trước Vision*) hoặc đọc **mã phụ tùng** để phần mềm tìm đúng hàng.
 - Dịch vụ (tiền công) không nhập kho nên không xuất hiện ở đây.
 - Micro chỉ dùng được khi mở trang bằng **https://** (tên miền) hoặc **http://localhost** trên máy quầy.
-- Nếu trang báo chưa bật tính năng: chủ cửa hàng cần thêm khóa AI miễn phí (xem *HUONG-DAN-CAI-DAT.md*, mục "Bật nhập kho bằng giọng nói").
+- Nếu trang báo chưa bật tính năng: chủ cửa hàng cần thêm khóa AI miễn phí (Google Gemini, Cloudflare hoặc Groq) (xem *HUONG-DAN-CAI-DAT.md*, mục "Bật nhập kho bằng giọng nói").

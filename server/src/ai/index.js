@@ -2,53 +2,91 @@
 // Khóa API chỉ đọc từ biến môi trường / config.env trên máy chủ, KHÔNG BAO GIỜ gửi ra giao diện.
 //
 // Biến cấu hình (config.env):
-//   AI_PROVIDER     groq (mặc định, miễn phí) | openai (trả phí – bị chặn nếu không bật AI_ALLOW_PAID)
-//   GROQ_API_KEY    khóa API của Groq (hoặc AI_API_KEY dùng chung cho mọi nhà cung cấp)
-//   AI_STT_MODEL    đổi model nhận diện giọng nói (mặc định theo nhà cung cấp)
-//   AI_LLM_MODEL    đổi model phân tích văn bản (mặc định theo nhà cung cấp)
-//   AI_BASE_URL     đổi địa chỉ API (VD: máy chủ tương thích OpenAI tự dựng)
+//   AI_PROVIDER     một hoặc nhiều nhà cung cấp, cách nhau dấu phẩy, VD: "gemini,cloudflare".
+//                   Nhà cung cấp đầu lỗi / hết lượt miễn phí → tự chuyển sang cái tiếp theo.
+//                   Để trống: tự dùng các nhà cung cấp miễn phí đã có khóa (gemini → cloudflare → groq).
+//   GEMINI_API_KEY                               khóa Google AI Studio (miễn phí)
+//   CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN Cloudflare Workers AI (miễn phí 10.000 neuron/ngày)
+//   GROQ_API_KEY                                 khóa Groq (miễn phí)
+//   AI_STT_MODEL / AI_LLM_MODEL   đổi model (áp dụng cho nhà cung cấp đầu tiên),
+//   AI_<TÊN>_STT_MODEL / AI_<TÊN>_LLM_MODEL / AI_<TÊN>_BASE_URL   đổi riêng từng nhà cung cấp (VD: AI_GEMINI_LLM_MODEL)
 //   AI_ALLOW_PAID   1 = cho phép nhà cung cấp trả phí. Mặc định: chặn.
 //   AI_TIMEOUT_MS   thời gian chờ tối đa mỗi lần gọi AI (mặc định 60000)
-import { DEFAULT_PROVIDER, PROVIDERS } from './providers.js';
+import { DEFAULT_ORDER, PROVIDERS } from './providers.js';
 
 export class AIError extends Error {
-  constructor(status, message) {
+  constructor(status, message, { retryable = false } = {}) {
     super(message);
     this.status = status;
     this.expose = true;
+    this.retryable = retryable; // lỗi tạm thời / hết lượt → thử nhà cung cấp khác
   }
 }
 
-/** Đọc cấu hình mỗi lần gọi (đổi config.env rồi khởi động lại là có hiệu lực) */
-export function aiConfig() {
-  const name = (process.env.AI_PROVIDER || DEFAULT_PROVIDER).trim().toLowerCase();
+const env = (k) => (process.env[k] || '').trim();
+
+/**
+ * @param index  vị trí trong danh sách AI_PROVIDER (AI_API_KEY dùng chung áp dụng cho vị trí 0)
+ * @param first  là nhà cung cấp đầu tiên đã cấu hình → nhận AI_BASE_URL / AI_STT_MODEL / AI_LLM_MODEL
+ */
+function providerConfig(name, index, first = false) {
   const p = PROVIDERS[name];
-  if (!p) return { enabled: false, reason: `Nhà cung cấp AI "${name}" không được hỗ trợ` };
-  const key = process.env.AI_API_KEY || process.env[p.keyEnv] || '';
-  const allowPaid = process.env.AI_ALLOW_PAID === '1';
+  if (!p) return { provider: name, enabled: false, reason: `Nhà cung cấp AI "${name}" không được hỗ trợ` };
+  const N = name.toUpperCase();
+  const key = (index === 0 && env('AI_API_KEY')) || p.keyEnvs.map(env).find(Boolean) || '';
+  const extras = Object.fromEntries((p.extraEnvs || []).map((k) => [k, env(k)]));
+  const base = env(`AI_${N}_BASE_URL`) || (first && env('AI_BASE_URL')) || p.baseUrl;
   const cfg = {
     provider: name,
     label: p.label,
+    kind: p.kind,
     free: p.free,
-    baseUrl: (process.env.AI_BASE_URL || p.baseUrl).replace(/\/+$/, ''),
-    sttModel: process.env.AI_STT_MODEL || p.sttModel,
-    llmModel: process.env.AI_LLM_MODEL || p.llmModel,
-    llmExtra: p.llmExtra,
+    baseUrl: base.replace('{account}', encodeURIComponent(extras.CLOUDFLARE_ACCOUNT_ID || '')).replace(/\/+$/, ''),
+    sttModel: env(`AI_${N}_STT_MODEL`) || (first && env('AI_STT_MODEL')) || p.sttModel,
+    llmModel: env(`AI_${N}_LLM_MODEL`) || (first && env('AI_LLM_MODEL')) || p.llmModel,
+    llmExtra: p.llmExtra || (() => ({})),
     key,
     timeoutMs: Number(process.env.AI_TIMEOUT_MS || 60000),
   };
-  if (!p.free && !allowPaid) {
-    return { ...cfg, enabled: false, reason: `${p.label} không miễn phí nên bị chặn. Hãy dùng AI_PROVIDER=groq (miễn phí).` };
+  if (!p.free && env('AI_ALLOW_PAID') !== '1') {
+    return { ...cfg, enabled: false, reason: `${p.label} không miễn phí nên bị chặn. Hãy dùng nhà cung cấp miễn phí (gemini, cloudflare, groq).` };
   }
-  if (!key) {
-    return { ...cfg, enabled: false, reason: `Chưa cấu hình khóa API (${p.keyEnv}) trong config.env trên máy chủ.` };
+  const missing = [...p.keyEnvs.slice(0, 1).filter(() => !key), ...Object.entries(extras).filter(([, v]) => !v).map(([k]) => k)];
+  if (missing.length) {
+    // partial: đã điền một phần (VD: có token nhưng thiếu account id) → báo rõ thiếu gì
+    const partial = !!key || Object.values(extras).some(Boolean);
+    return { ...cfg, enabled: false, partial, reason: `${p.label}: chưa cấu hình ${missing.join(', ')} trong config.env trên máy chủ.` };
   }
   return { ...cfg, enabled: true };
+}
+
+/** Danh sách nhà cung cấp theo thứ tự ưu tiên (đọc lại mỗi lần gọi) */
+export function aiChain() {
+  const explicit = env('AI_PROVIDER').toLowerCase();
+  const names = explicit ? explicit.split(/[,\s]+/).filter(Boolean) : DEFAULT_ORDER;
+  const all = names.map((n, i) => providerConfig(n, i));
+  const firstIdx = all.findIndex((c) => c.enabled);
+  if (firstIdx >= 0) all[firstIdx] = providerConfig(names[firstIdx], firstIdx, true);
+  const enabled = all.filter((c) => c.enabled);
+  return { all, enabled, explicit: !!explicit };
+}
+
+/** Tương thích bản cũ: cấu hình của nhà cung cấp sẽ dùng đầu tiên */
+export function aiConfig() {
+  const { all, enabled, explicit } = aiChain();
+  if (enabled.length) return enabled[0];
+  const partial = all.find((c) => c.partial);
+  if (partial) return partial;
+  const reason = explicit
+    ? all.map((c) => c.reason).join(' ')
+    : 'Chưa cấu hình khóa AI miễn phí trong config.env trên máy chủ (GEMINI_API_KEY, hoặc CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN, hoặc GROQ_API_KEY).';
+  return { ...(all[0] || {}), enabled: false, reason };
 }
 
 /** Thông tin an toàn để hiển thị cho giao diện (không có khóa API) */
 export function aiPublicInfo() {
   const c = aiConfig();
+  const { enabled } = aiChain();
   return {
     enabled: c.enabled,
     reason: c.enabled ? null : c.reason,
@@ -56,27 +94,19 @@ export function aiPublicInfo() {
     free: c.free ?? null,
     sttModel: c.sttModel || null,
     llmModel: c.llmModel || null,
+    fallbacks: enabled.slice(1).map((x) => x.label),
   };
 }
 
-function requireEnabled() {
-  const c = aiConfig();
-  if (!c.enabled) throw new AIError(503, c.reason);
-  return c;
-}
-
-async function callApi(c, path, init) {
+// ---------- Gọi HTTP chung ----------
+async function http(c, url, init) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), c.timeoutMs);
   let res;
   try {
-    res = await fetch(c.baseUrl + path, {
-      ...init,
-      signal: ctrl.signal,
-      headers: { Authorization: `Bearer ${c.key}`, ...(init.headers || {}) },
-    });
+    res = await fetch(url, { ...init, signal: ctrl.signal });
   } catch (e) {
-    throw new AIError(502, e.name === 'AbortError' ? 'Dịch vụ AI phản hồi quá lâu, vui lòng thử lại' : 'Không kết nối được dịch vụ AI');
+    throw new AIError(502, e.name === 'AbortError' ? 'Dịch vụ AI phản hồi quá lâu, vui lòng thử lại' : 'Không kết nối được dịch vụ AI', { retryable: true });
   } finally {
     clearTimeout(timer);
   }
@@ -89,35 +119,141 @@ async function callApi(c, path, init) {
   }
   if (!res.ok) {
     // Không trả nguyên văn lỗi của nhà cung cấp ra giao diện (có thể chứa thông tin nội bộ)
-    console.error(`[AI] ${path} lỗi ${res.status}:`, text.slice(0, 500));
-    if (res.status === 401 || res.status === 403) throw new AIError(502, 'Khóa API của dịch vụ AI không hợp lệ');
-    if (res.status === 429) throw new AIError(429, 'Đã dùng hết lượt miễn phí của dịch vụ AI trong lúc này, vui lòng thử lại sau ít phút');
+    console.error(`[AI ${c.provider}] ${res.status}:`, text.slice(0, 500));
+    const msg = JSON.stringify(data || text).toLowerCase();
+    const badKey = res.status === 401 || res.status === 403 || /api_key_invalid|api key not valid|invalid api key|authentication/.test(msg);
+    if (badKey) throw new AIError(502, 'Khóa API của dịch vụ AI không hợp lệ', { retryable: true });
+    if (res.status === 429) throw new AIError(429, 'Đã dùng hết lượt miễn phí của dịch vụ AI trong lúc này, vui lòng thử lại sau ít phút', { retryable: true });
     if (res.status === 413) throw new AIError(413, 'File ghi âm quá lớn');
-    throw new AIError(502, `Dịch vụ AI báo lỗi (${res.status})`);
+    throw new AIError(502, `Dịch vụ AI báo lỗi (${res.status})`, { retryable: res.status >= 500 || res.status === 404 || res.status === 400 });
   }
   return data;
 }
 
-const EXT = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'mp4', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/x-m4a': 'm4a', 'audio/m4a': 'm4a', 'audio/aac': 'm4a' };
+const EXT = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'mp4', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/x-m4a': 'm4a', 'audio/m4a': 'm4a', 'audio/aac': 'm4a', 'audio/flac': 'flac' };
+const STT_INSTRUCTION = (hint) =>
+  'Chép lại CHÍNH XÁC lời nói tiếng Việt trong đoạn ghi âm thành văn bản. Viết số bằng chữ số. ' +
+  'Chỉ trả về nội dung lời nói, không thêm giải thích. Nếu không nghe được gì thì trả về chuỗi rỗng.' +
+  (hint ? `\nTên hàng có thể xuất hiện: ${hint}` : '');
+
+// ---------- Adapters: mỗi kiểu API một cách gọi ----------
+const ADAPTERS = {
+  openai: {
+    async transcribe(c, audio, type, opts) {
+      const form = new FormData();
+      form.append('file', new Blob([audio], { type }), `ghi-am.${EXT[type] || 'webm'}`);
+      form.append('model', c.sttModel);
+      form.append('language', opts.language || 'vi');
+      form.append('response_format', 'json');
+      form.append('temperature', '0');
+      if (opts.prompt) form.append('prompt', opts.prompt.slice(0, 800));
+      const data = await http(c, `${c.baseUrl}/audio/transcriptions`, { method: 'POST', headers: { Authorization: `Bearer ${c.key}` }, body: form });
+      return String(data?.text || '');
+    },
+    async chat(c, system, user) {
+      const data = await http(c, `${c.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${c.key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: c.llmModel,
+          temperature: 0,
+          response_format: { type: 'json_object' },
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          ...c.llmExtra(c.llmModel),
+        }),
+      });
+      return data?.choices?.[0]?.message?.content;
+    },
+  },
+
+  gemini: {
+    async transcribe(c, audio, type, opts) {
+      const data = await http(c, `${c.baseUrl}/models/${encodeURIComponent(c.sttModel)}:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': c.key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ inline_data: { mime_type: type, data: Buffer.from(audio).toString('base64') } }, { text: STT_INSTRUCTION(opts.prompt) }] }],
+          generationConfig: { temperature: 0 },
+        }),
+      });
+      return geminiText(data);
+    },
+    async chat(c, system, user) {
+      const data = await http(c, `${c.baseUrl}/models/${encodeURIComponent(c.llmModel)}:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': c.key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: 'user', parts: [{ text: user }] }],
+          generationConfig: { temperature: 0, responseMimeType: 'application/json' },
+        }),
+      });
+      return geminiText(data);
+    },
+  },
+
+  cloudflare: {
+    async transcribe(c, audio, type, opts) {
+      const data = await http(c, `${c.baseUrl}/run/${c.sttModel}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${c.key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audio: Buffer.from(audio).toString('base64'),
+          language: opts.language || 'vi',
+          ...(opts.prompt ? { initial_prompt: opts.prompt.slice(0, 800) } : {}),
+        }),
+      });
+      return String(data?.result?.text ?? data?.text ?? '');
+    },
+    async chat(c, system, user) {
+      const data = await http(c, `${c.baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${c.key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: c.llmModel,
+          temperature: 0,
+          max_tokens: 4096,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        }),
+      });
+      return data?.choices?.[0]?.message?.content ?? data?.result?.response;
+    },
+  },
+};
+
+function geminiText(data) {
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  return parts.map((p) => p.text || '').join('').trim();
+}
+
+/** Chạy lần lượt theo chuỗi nhà cung cấp; lỗi tạm thời / hết lượt → thử cái tiếp theo */
+async function withFallback(task) {
+  const { enabled } = aiChain();
+  if (!enabled.length) throw new AIError(503, aiConfig().reason);
+  let firstErr;
+  for (const c of enabled) {
+    try {
+      const out = await task(c, ADAPTERS[c.kind]);
+      return out;
+    } catch (e) {
+      if (!(e instanceof AIError)) throw e;
+      firstErr = firstErr || e;
+      if (!e.retryable) throw e;
+      if (enabled.length > 1) console.warn(`[AI] ${c.provider} lỗi (${e.message}) → thử nhà cung cấp tiếp theo`);
+    }
+  }
+  throw firstErr;
+}
 
 /**
  * Nhận diện giọng nói → văn bản.
  * @param {Buffer} audio  dữ liệu ghi âm
- * @param {string} mime   VD: audio/webm
+ * @param {string} mime   VD: audio/wav, audio/webm
  * @param {{ language?: string, prompt?: string }} opts  prompt: từ vựng gợi ý (tên hàng) giúp nhận diện đúng hơn
  */
 export async function transcribe(audio, mime, opts = {}) {
-  const c = requireEnabled();
   const type = String(mime || 'audio/webm').split(';')[0].trim().toLowerCase();
-  const form = new FormData();
-  form.append('file', new Blob([audio], { type }), `ghi-am.${EXT[type] || 'webm'}`);
-  form.append('model', c.sttModel);
-  form.append('language', opts.language || 'vi');
-  form.append('response_format', 'json');
-  form.append('temperature', '0');
-  if (opts.prompt) form.append('prompt', opts.prompt.slice(0, 800));
-  const data = await callApi(c, '/audio/transcriptions', { method: 'POST', body: form });
-  return String(data?.text || '').trim();
+  return withFallback(async (c, a) => String(await a.transcribe(c, audio, type, opts)).trim());
 }
 
 /** Lấy object JSON đầu tiên trong câu trả lời (phòng khi model bọc trong ```json ... ```) */
@@ -141,29 +277,15 @@ export function extractJson(text) {
 }
 
 /**
- * Gọi model ngôn ngữ, yêu cầu trả về JSON. Tự thử lại 1 lần nếu kết quả không phải JSON hợp lệ.
+ * Gọi model ngôn ngữ, yêu cầu trả về JSON. Mỗi nhà cung cấp được thử 2 lần nếu kết quả không phải JSON hợp lệ.
  * @returns {Promise<object>}
  */
 export async function chatJson(system, user) {
-  const c = requireEnabled();
-  const body = {
-    model: c.llmModel,
-    temperature: 0,
-    response_format: { type: 'json_object' },
-    messages: [
-      { role: 'system', content: system },
-      { role: 'user', content: user },
-    ],
-    ...c.llmExtra(c.llmModel),
-  };
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const data = await callApi(c, '/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const json = extractJson(data?.choices?.[0]?.message?.content);
-    if (json && typeof json === 'object') return json;
-  }
-  throw new AIError(502, 'AI trả về dữ liệu không đúng định dạng, vui lòng thử lại');
+  return withFallback(async (c, a) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const json = extractJson(await a.chat(c, system, user));
+      if (json && typeof json === 'object') return json;
+    }
+    throw new AIError(502, 'AI trả về dữ liệu không đúng định dạng, vui lòng thử lại', { retryable: true });
+  });
 }
