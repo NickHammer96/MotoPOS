@@ -11,7 +11,7 @@ Phần mềm quản lý cửa hàng phụ tùng xe máy. Dành cho người mớ
 - Đăng nhập bằng **tên đăng nhập và mật khẩu** do chủ cửa hàng cấp.
 - Nhập sai mật khẩu **5 lần liên tiếp** thì tài khoản bị **tạm khóa 15 phút**. Muốn đăng nhập lại sớm, nhờ chủ cửa hàng bấm **Mở khóa**.
 - Đổi mật khẩu: bấm vào **tên của bạn** (góc phải trên cùng), chọn **Đổi mật khẩu**.
-  Mật khẩu cần ít nhất 8 ký tự, có chữ và số, có chữ in hoa hoặc ký tự đặc biệt (A, @, #, !...).
+  Mật khẩu cần ít nhất 6 ký tự.
 - Trên điện thoại, menu nằm trong nút **☰** ở góc trái.
 
 ### Hai loại tài khoản

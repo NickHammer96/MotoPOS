@@ -74,7 +74,7 @@ Khi thấy dòng `MotoPOS dang chay tai http://localhost:4001` là xong. Từ gi
 
 > **Nhiều cửa hàng dùng chung:** chỉ cài MotoPOS trên **một máy**. Nhân viên các cửa hàng khác vào qua tên miền. Máy này phải luôn bật – nếu tắt, các cửa hàng ở nơi khác không nhập liệu được.
 
-Mật khẩu phải **đủ mạnh**: ít nhất 8 ký tự, có chữ và số, có chữ in hoa hoặc ký tự đặc biệt, không chứa tên đăng nhập, và không phải mật khẩu phổ biến như `Abc123456`. Khi gõ, các điều kiện sẽ hiện ✓ khi đạt. Lúc tạo tài khoản cho nhân viên, có thể bấm **🎲 Tạo mật khẩu ngẫu nhiên**.
+Mật khẩu chỉ cần **ít nhất 6 ký tự**. Nên tránh các dãy quá dễ đoán như `123456` vì trang có thể mở từ Internet (sai 5 lần liên tiếp tài khoản sẽ bị khóa 15 phút). Lúc tạo tài khoản cho nhân viên, có thể bấm **🎲 Tạo mật khẩu ngẫu nhiên**.
 
 | Vai trò | Quyền |
 |---|---|

@@ -1,18 +1,7 @@
 // Bản sao quy tắc mật khẩu của server (server/src/password-policy.js) để hiển thị ngay khi gõ.
 // Server vẫn là nơi kiểm tra cuối cùng.
 
-export const MIN_LENGTH = 8;
-
-const COMMON = new Set(
-  [
-    '12345678', '123456789', '1234567890', '87654321', '11111111', '00000000', '88888888', '66666666',
-    'password', 'password1', 'password123', 'passw0rd', 'p@ssw0rd', 'p@ssword', 'admin123', 'admin@123',
-    'abc12345', 'abc123456', 'abcd1234', 'abc@1234', 'abc@123456', 'a1234567', 'aa123456', 'qwerty123',
-    'qwertyuiop', 'iloveyou', '1qaz2wsx', 'zxcvbnm1', 'matkhau', 'matkhau1', 'matkhau123', 'matkhau@123',
-    'phutung', 'phutung1', 'phutung123', 'xemay123', 'motopos123', 'motopos@123', 'vietnam1', 'vietnam123', 'anhyeuem',
-    'anhyeuem1', 'emyeuanh', 'admin1234', 'welcome1', 'letmein1', 'changeme', '123abc123', 'abc123456',
-  ].map((s) => s.toLowerCase())
-);
+export const MIN_LENGTH = 6;
 
 export interface Rule {
   label: string;
@@ -22,18 +11,9 @@ export interface Rule {
 }
 
 export function passwordRules(p: string, username = ''): Rule[] {
-  const u = username.trim().toLowerCase();
+  void username;
   return [
     { label: `Ít nhất ${MIN_LENGTH} ký tự`, ok: p.length >= MIN_LENGTH },
-    { label: 'Có chữ cái', ok: /[a-zA-ZÀ-ỹ]/.test(p) },
-    { label: 'Có chữ số', ok: /[0-9]/.test(p) },
-    {
-      label: 'Có chữ in hoa hoặc ký tự đặc biệt (A, @, #, !...)',
-      ok: /[A-ZÀ-ÝĂĐƠƯẠ-Ỹ]/.test(p) || /[^a-zA-Z0-9\s]/.test(p),
-    },
-    { label: 'Không chứa tên đăng nhập', ok: !(u.length >= 3 && p.toLowerCase().includes(u)) },
-    { label: 'Không phải mật khẩu phổ biến, dễ đoán', ok: !COMMON.has(p.toLowerCase()), hideWhenOk: true },
-    { label: 'Không chỉ lặp lại một ký tự', ok: !/^(.)\1+$/.test(p), hideWhenOk: true },
   ];
 }
 
