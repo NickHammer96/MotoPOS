@@ -18,7 +18,7 @@ import VoicePurchase from './pages/VoicePurchase';
 function Layout() {
   const { isAdmin, branchId } = useAuth();
   const links: [string, string, boolean][] = [
-    ['/', 'Tổng quan', true],
+    ['/quan-ly', 'Tổng quan', true],
     ['/products', 'Hàng hóa', false],
     ['/purchases', 'Nhập hàng', true],
     ['/invoices', 'Hóa đơn', false],
@@ -40,12 +40,12 @@ function Layout() {
         <button className="menu-toggle" aria-label="Mở menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
           {menuOpen ? '✕' : '☰'}
         </button>
-        <Logo />
+        <Logo to={isAdmin ? '/quan-ly' : '/products'} />
         <nav className={`nav ${menuOpen ? 'open' : ''}`}>
           {links
             .filter(([, , adminOnly]) => isAdmin || !adminOnly)
             .map(([to, label]) => (
-              <NavLink key={to} to={to} end={to === '/'}>
+              <NavLink key={to} to={to}>
                 {label}
               </NavLink>
             ))}
@@ -67,12 +67,18 @@ const admin = (el: JSX.Element) => <AdminOnly>{el}</AdminOnly>;
 
 /** Màn hình bán hàng: luôn gắn với 1 chi nhánh; đổi chi nhánh thì làm mới giỏ hàng */
 function POSPage() {
-  const { branchId } = useAuth();
+  const { branchId, branches, setBranch } = useAuth();
+  const active = branches.filter((b) => b.active);
+  const only = !branchId && active.length === 1 ? active[0].id : null;
+  useEffect(() => {
+    if (only) setBranch(String(only));
+  }, [only, setBranch]);
   if (!branchId) {
+    if (only) return null;
     return (
       <div className="pos">
         <header className="topbar">
-          <Link to="/" className="pos-btn" style={{ background: 'rgba(255,255,255,.15)', color: '#fff' }}>← Quản lý</Link>
+          <Link to="/quan-ly" className="pos-btn" style={{ background: 'rgba(255,255,255,.15)', color: '#fff' }}>← Quản lý</Link>
         </header>
         <RequireBranch action="bán hàng">{null}</RequireBranch>
       </div>
@@ -87,7 +93,7 @@ export default function App() {
       <AuthGate>
         <Routes>
           <Route element={<Layout />}>
-            <Route index element={admin(<Dashboard />)} />
+            <Route path="quan-ly" element={admin(<Dashboard />)} />
             <Route path="products" element={<Products />} />
             <Route path="purchases" element={admin(<Purchases />)} />
             <Route path="purchases/new" element={admin(<RequireBranch action="nhập hàng"><PurchaseForm /></RequireBranch>)} />
@@ -100,6 +106,8 @@ export default function App() {
             <Route path="settings" element={admin(<Settings />)} />
             <Route path="staff" element={admin(<StaffPage />)} />
           </Route>
+          {/* Đăng nhập xong vào thẳng trang Bán hàng; quản lý khi bấm "Quản lý" */}
+          <Route index element={<POSPage />} />
           <Route path="pos" element={<POSPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

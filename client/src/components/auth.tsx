@@ -1,5 +1,5 @@
 import { createContext, FormEvent, ReactNode, useCallback, useContext, useEffect, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { api, Branch, setBranchHeader, User } from '../api';
 import { isStrong } from '../passwordPolicy';
 import { WheelIcon } from './Logo';
@@ -37,6 +37,7 @@ interface Status {
 export function AuthGate({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState('');
+  const navigate = useNavigate();
 
   const refresh = useCallback(() => {
     api
@@ -70,7 +71,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (!status.user) {
     if (status.needsSetup) {
       return status.setupAllowed ? (
-        <SetupForm onDone={(user) => setStatus({ needsSetup: false, setupAllowed: false, user })} />
+        <SetupForm onDone={(user) => { navigate('/', { replace: true }); setStatus({ needsSetup: false, setupAllowed: false, user }); }} />
       ) : (
         <AuthShell title="MotoPOS chưa được thiết lập">
           <p className="muted" style={{ lineHeight: 1.6 }}>
@@ -79,7 +80,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         </AuthShell>
       );
     }
-    return <LoginForm onDone={(user) => setStatus({ ...status, user })} />;
+    return <LoginForm onDone={(user) => { navigate('/', { replace: true }); setStatus({ ...status, user }); }} />;
   }
 
   return <SessionProvider user={status.user} logout={logout}>{children}</SessionProvider>;

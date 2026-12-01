@@ -14,9 +14,9 @@ export function WheelIcon({ size = 20, color = '#ea580c', hole = '#fff' }: { siz
   );
 }
 
-export function Logo() {
+export function Logo({ to = '/' }: { to?: string }) {
   return (
-    <Link to="/" className="logo">
+    <Link to={to} className="logo">
       <span className="logo-mark">
         <WheelIcon />
       </span>

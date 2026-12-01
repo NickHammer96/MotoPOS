@@ -34,7 +34,7 @@ Phần mềm quản lý cửa hàng phụ tùng xe máy. Dành cho người mớ
 
 ## 2. Bán hàng (dùng nhiều nhất)
 
-Bấm nút **🛒 Bán hàng** trên thanh menu.
+Đăng nhập xong là vào thẳng **trang Bán hàng**. Muốn xem hàng hóa, nhập hàng, báo cáo... thì bấm **← Quản lý** ở góc trên; từ trang quản lý bấm **🛒 Bán hàng** để quay lại.
 
 1. **Tìm hàng** ở ô tìm kiếm (phím tắt **F3**). Có thể gõ:
    - tên hàng: *má phanh*, *bugi*

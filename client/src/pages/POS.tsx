@@ -163,7 +163,7 @@ export default function POS() {
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
           <BranchSwitcher allowAll={false} />
           <Link to="/invoices" className="pos-btn hide-mobile" style={{ background: 'rgba(255,255,255,.15)', color: '#fff' }}>Hóa đơn</Link>
-          <Link to={isAdmin ? '/' : '/products'} className="pos-btn" style={{ background: 'rgba(255,255,255,.15)', color: '#fff' }} title="Về trang quản lý">←<span className="hide-mobile"> Quản lý</span></Link>
+          <Link to={isAdmin ? '/quan-ly' : '/products'} className="pos-btn" style={{ background: 'rgba(255,255,255,.15)', color: '#fff' }} title="Về trang quản lý">←<span className="hide-mobile"> Quản lý</span></Link>
           <UserMenu />
         </div>
       </header>
