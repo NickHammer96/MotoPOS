@@ -20,7 +20,10 @@ export default function Purchases() {
     <>
       <div className="page-head">
         <h1>Phiếu nhập hàng <span className="muted" style={{ fontSize: 15, fontWeight: 500 }}>· {branchName}</span></h1>
-        <Link to="/purchases/new" className="btn primary">+ Nhập hàng</Link>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <Link to="/purchases/voice" className="btn">🎤 Nhập bằng giọng nói</Link>
+          <Link to="/purchases/new" className="btn primary">+ Nhập hàng</Link>
+        </div>
       </div>
       <div className="card">
         <div className="toolbar">

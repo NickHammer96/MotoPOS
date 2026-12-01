@@ -13,6 +13,7 @@ import Purchases from './pages/Purchases';
 import Reports from './pages/Reports';
 import Settings, { StaffPage } from './pages/Settings';
 import Suppliers from './pages/Suppliers';
+import VoicePurchase from './pages/VoicePurchase';
 
 function Layout() {
   const { isAdmin, branchId } = useAuth();
@@ -90,6 +91,7 @@ export default function App() {
             <Route path="products" element={<Products />} />
             <Route path="purchases" element={admin(<Purchases />)} />
             <Route path="purchases/new" element={admin(<RequireBranch action="nhập hàng"><PurchaseForm /></RequireBranch>)} />
+            <Route path="purchases/voice" element={admin(<RequireBranch action="nhập hàng"><VoicePurchase /></RequireBranch>)} />
             <Route path="purchases/:id/edit" element={admin(<PurchaseForm />)} />
             <Route path="invoices" element={<Invoices />} />
             <Route path="customers" element={<Customers />} />

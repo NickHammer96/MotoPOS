@@ -179,3 +179,33 @@ Do nhập sai mật khẩu nhiều lần. Chờ 15 phút, hoặc nhờ chủ c�
 
 **Trang không vào được từ bên ngoài (báo lỗi 502 / 1033)?**
 Máy chạy phần mềm đang tắt, mất mạng, hoặc MotoPOS chưa chạy. Kiểm tra lại máy đó.
+
+
+---
+
+## 7. Nhập kho bằng giọng nói (AI) *(chủ cửa hàng)*
+
+Đọc cả danh sách hàng nhập một lần, AI tự tách tên hàng, mã, số lượng, đơn vị, giá. Bạn kiểm tra, sửa rồi mới lưu.
+
+1. Vào **Nhập hàng → 🎤 Nhập bằng giọng nói**.
+2. Bấm nút **🎤**, cho phép trình duyệt dùng micro, rồi đọc. Ví dụ:
+   “Nhập 10 bộ má phanh trước Vision giá 62 nghìn, 2 thùng nhớt Honda 0.8 lít giá 1 triệu 7 một thùng, mã 06455-KVB-951 thêm 5 bộ. Nhà cung cấp Minh Phát.”
+   Nói xong bấm **■**. Mỗi lần nói tối đa 2 phút. Có thể bấm 🎤 nói tiếp, nội dung được nối thêm.
+3. Nội dung nghe được hiện trong ô chữ. Nếu sai, **sửa trực tiếp** rồi bấm **✨ Phân tích**. Cũng có thể **gõ hoặc dán** nội dung thay vì nói.
+4. Bảng **Kiểm tra trước khi nhập kho** hiện từng dòng:
+   - 🟢 **Khớp mã / Khớp tên**: đã tìm đúng hàng có sẵn.
+   - 🟡 **Gợi ý – kiểm tra lại**: tên chưa chắc chắn. Chọn đúng hàng trong danh sách gợi ý, hoặc bấm **🔍 Tìm hàng khác**.
+   - 🔵 **Hàng mới**: chưa có trong danh mục. Bấm **➕ Tạo hàng mới**, nhập tên, đơn vị, **giá bán**. Hàng mới được tạo cùng lúc với phiếu nhập.
+   - Dòng **tô đỏ** là còn thiếu thông tin, phải sửa mới xác nhận được.
+   - Sửa được đơn vị, số lượng, giá nhập; bỏ dòng (✕) hoặc **+ Thêm dòng**.
+5. Kiểm tra **nhà cung cấp** (tự chọn nếu nghe được tên), **tiền trả NCC**, rồi bấm **✔ Xác nhận nhập kho**.
+
+**Kho chỉ thay đổi khi bạn bấm Xác nhận.** Trước đó, mọi thứ chỉ là bản nháp. Nếu có lỗi ở bất kỳ dòng nào, không dòng nào được lưu.
+
+Mẹo:
+- Nói rõ, chậm, mỗi mặt hàng một câu: *tên hàng – số lượng – đơn vị – giá*.
+- Giá nói kiểu nào cũng được: *90 nghìn*, *90k*, *1 triệu 2*, *1tr2*.
+- Nói kèm **dòng xe** (VD: *má phanh trước Vision*) hoặc đọc **mã phụ tùng** để phần mềm tìm đúng hàng.
+- Dịch vụ (tiền công) không nhập kho nên không xuất hiện ở đây.
+- Micro chỉ dùng được khi mở trang bằng **https://** (tên miền) hoặc **http://localhost** trên máy quầy.
+- Nếu trang báo chưa bật tính năng: chủ cửa hàng cần thêm khóa AI miễn phí (xem *HUONG-DAN-CAI-DAT.md*, mục "Bật nhập kho bằng giọng nói").

@@ -177,6 +177,19 @@ export const api = {
   post: <T>(url: string, body?: unknown) => request<T>('POST', url, body ?? {}),
   put: <T>(url: string, body: unknown) => request<T>('PUT', url, body),
   del: <T>(url: string) => request<T>('DELETE', url),
+  /** Gửi dữ liệu nhị phân (VD: file ghi âm) */
+  upload: async <T>(url: string, blob: Blob): Promise<T> => {
+    const res = await fetch(`/api${url}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-Branch-Id': branchHeader, 'Content-Type': blob.type || 'application/octet-stream' },
+      body: blob,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) window.dispatchEvent(new Event('motopos:unauthorized'));
+    if (!res.ok) throw new Error(data.error || `Lỗi ${res.status}`);
+    return data as T;
+  },
 };
 
 export function qs(params: Record<string, string | number | undefined | null>) {

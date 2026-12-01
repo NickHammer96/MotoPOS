@@ -1,0 +1,465 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { api, money, Product, Purchase, Supplier } from '../api';
+import { useAuth } from '../components/auth';
+import { Autocomplete, toast, useFetch } from '../components/ui';
+
+/** Phần riêng của MotoPOS: phụ tùng không có số lô/hạn dùng; hàng mới có thêm mã phụ tùng */
+const SHOW_LOT = false;
+const DEFAULT_UNIT = 'Cái';
+
+interface UnitOpt { unit_name: string; factor: number }
+interface ProductLite { id: number; code: string; name: string; base_unit: string; units: UnitOpt[]; cost_price?: number; sale_price?: number; score?: number }
+interface Spoken { name: string; sku: string | null; quantity: number | null; unit: string | null; unit_price: number | null; lot_no?: string | null; expiry_date?: string | null }
+interface AnalyzedLine {
+  key: string;
+  spoken: Spoken;
+  status: 'matched' | 'suggest' | 'new';
+  matched_by: 'sku' | 'name' | null;
+  score: number;
+  product_id: number | null;
+  suggestions: ProductLite[];
+  unit_name: string;
+  warnings: string[];
+}
+interface Analysis {
+  transcript: string;
+  lines: AnalyzedLine[];
+  products: ProductLite[];
+  supplier: string | null;
+  supplier_match: { id: number; name: string } | null;
+  notes: string | null;
+}
+interface Status { enabled: boolean; reason: string | null; provider: string | null; free: boolean | null; sttModel: string | null; llmModel: string | null; maxSeconds: number; example: string }
+
+interface Row {
+  key: string;
+  spoken: Spoken;
+  status: AnalyzedLine['status'];
+  matchedBy: AnalyzedLine['matched_by'];
+  score: number;
+  mode: 'existing' | 'new';
+  product: ProductLite | null;
+  suggestions: ProductLite[];
+  unit_name: string;
+  quantity: number;
+  unit_cost: number;
+  lot_no: string;
+  expiry_date: string;
+  newName: string;
+  newUnit: string;
+  newSale: number;
+  newPartNo: string;
+  picked: boolean; // người dùng tự chọn hàng
+  warnings: string[];
+}
+
+const toLite = (p: Product): ProductLite => ({
+  id: p.id, code: p.part_no || p.code, name: p.name, base_unit: p.base_unit, cost_price: p.cost_price, sale_price: p.sale_price,
+  units: [{ unit_name: p.base_unit, factor: 1 }, ...p.units.map((u) => ({ unit_name: u.unit_name, factor: u.factor }))],
+});
+const capitalize = (s: string | null) => (s ? s.charAt(0).toLocaleUpperCase('vi') + s.slice(1) : '');
+const factorOf = (p: ProductLite | null, unit: string) => p?.units.find((u) => u.unit_name === unit)?.factor || 1;
+
+function pickMime() {
+  const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+  return types.find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported?.(t)) || '';
+}
+
+export default function VoicePurchase() {
+  const { branchId, branchName } = useAuth();
+  const nav = useNavigate();
+  const { data: status } = useFetch<Status>('/voice-intake/status');
+  const { data: suppliers } = useFetch<Supplier[]>('/suppliers');
+
+  const [recording, setRecording] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [busy, setBusy] = useState<'' | 'transcribe' | 'parse' | 'save'>('');
+  const [transcript, setTranscript] = useState('');
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [supplierId, setSupplierId] = useState('');
+  const [supplierHeard, setSupplierHeard] = useState<string | null>(null);
+  const [paid, setPaid] = useState<number | null>(null);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const recRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number>();
+
+  useEffect(() => () => { window.clearInterval(timerRef.current); recRef.current?.stream.getTracks().forEach((t) => t.stop()); }, []);
+
+  const maxSeconds = status?.maxSeconds || 120;
+
+  // ---------- Ghi âm ----------
+  const start = async () => {
+    setError('');
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setError('Trình duyệt này không hỗ trợ ghi âm. Hãy dùng Chrome/Edge/Safari bản mới, hoặc gõ nội dung vào ô bên dưới.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = pickMime();
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      chunksRef.current = [];
+      rec.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        window.clearInterval(timerRef.current);
+        setRecording(false);
+        const blob = new Blob(chunksRef.current, { type: (rec.mimeType || mime || 'audio/webm').split(';')[0] });
+        sendAudio(blob);
+      };
+      rec.start(250);
+      recRef.current = rec;
+      setRecording(true);
+      setSeconds(0);
+      const t0 = Date.now();
+      timerRef.current = window.setInterval(() => {
+        const s = Math.floor((Date.now() - t0) / 1000);
+        setSeconds(s);
+        if (s >= maxSeconds) rec.state === 'recording' && rec.stop();
+      }, 250);
+    } catch {
+      setError('Không mở được micro. Hãy cho phép trình duyệt dùng micro (biểu tượng ổ khóa cạnh địa chỉ trang).');
+    }
+  };
+  const stop = () => recRef.current?.state === 'recording' && recRef.current.stop();
+
+  const sendAudio = async (blob: Blob) => {
+    if (blob.size < 1000) return setError('Đoạn ghi âm quá ngắn, hãy thử lại.');
+    setBusy('transcribe');
+    try {
+      const r = await api.upload<{ text: string }>(`/voice-intake/transcribe?branch_id=${branchId}`, blob);
+      if (!r.text) throw new Error('Không nghe được nội dung, hãy nói lại rõ hơn.');
+      const text = transcript ? `${transcript.trim()}\n${r.text}` : r.text; // nói thêm → nối tiếp
+      setTranscript(text);
+      await analyze(text);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  // ---------- Phân tích ----------
+  const analyze = async (text = transcript) => {
+    if (!text.trim()) return setError('Chưa có nội dung. Hãy bấm ghi âm hoặc gõ nội dung.');
+    setError('');
+    setBusy('parse');
+    try {
+      const a = await api.post<Analysis>('/voice-intake/parse', { text, branch_id: branchId });
+      const byId = new Map(a.products.map((p) => [p.id, p]));
+      setRows(
+        a.lines.map((l) => {
+          const product = l.product_id ? byId.get(l.product_id) || null : null;
+          const unit = l.unit_name;
+          const fallbackCost = product?.cost_price ? Math.round(product.cost_price * factorOf(product, unit)) : 0;
+          return {
+            key: l.key, spoken: l.spoken, status: l.status, matchedBy: l.matched_by, score: l.score,
+            mode: l.status === 'new' ? 'new' : 'existing',
+            product, suggestions: l.suggestions,
+            unit_name: unit,
+            quantity: l.spoken.quantity || 1,
+            unit_cost: l.spoken.unit_price ?? fallbackCost,
+            lot_no: l.spoken.lot_no || '',
+            expiry_date: l.spoken.expiry_date || '',
+            newName: l.spoken.name, newUnit: capitalize(l.spoken.unit) || DEFAULT_UNIT, newSale: 0, newPartNo: l.spoken.sku || '', picked: false,
+            warnings: l.warnings,
+          };
+        })
+      );
+      setSupplierHeard(a.supplier);
+      if (a.supplier_match) setSupplierId(String(a.supplier_match.id));
+      if (a.notes) setNote(a.notes);
+      if (a.lines.length === 0) setError('Không tìm thấy mặt hàng nào trong nội dung. Hãy nói rõ tên hàng và số lượng.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  // ---------- Sửa dòng ----------
+  const update = (key: string, patch: Partial<Row>) => setRows((rs) => rs && rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const choose = (r: Row, p: ProductLite) => {
+    const unit = p.units.some((u) => u.unit_name === r.unit_name) ? r.unit_name
+      : p.units.find((u) => r.spoken.unit && u.unit_name.toLowerCase() === r.spoken.unit.toLowerCase())?.unit_name || p.base_unit;
+    update(r.key, {
+      mode: 'existing', product: p, unit_name: unit, picked: true,
+      unit_cost: r.spoken.unit_price ?? (p.cost_price ? Math.round(p.cost_price * factorOf(p, unit)) : r.unit_cost),
+      suggestions: r.suggestions.some((s) => s.id === p.id) ? r.suggestions : [p, ...r.suggestions],
+    });
+  };
+  const addRow = () =>
+    setRows((rs) => [
+      ...(rs || []),
+      { key: `m${Date.now()}`, spoken: { name: '', sku: null, quantity: null, unit: null, unit_price: null }, status: 'new', matchedBy: null, score: 0, mode: 'existing', product: null, suggestions: [], unit_name: '', quantity: 1, unit_cost: 0, lot_no: '', expiry_date: '', newName: '', newUnit: DEFAULT_UNIT, newSale: 0, newPartNo: '', picked: false, warnings: [] },
+    ]);
+
+  // ---------- Kiểm tra & xác nhận ----------
+  const problems = (r: Row) => {
+    const p: string[] = [];
+    if (r.mode === 'existing' && !r.product) p.push('Chọn hàng');
+    if (r.mode === 'new' && !r.newName.trim()) p.push('Nhập tên hàng mới');
+    if (r.mode === 'new' && !(r.newSale > 0)) p.push('Nhập giá bán');
+    if (!(r.quantity > 0)) p.push('Số lượng');
+    if (!(r.unit_cost >= 0)) p.push('Giá nhập');
+    if (SHOW_LOT && !r.lot_no.trim()) p.push('Số lô');
+    return p;
+  };
+  const total = (rows || []).reduce((s, r) => s + r.quantity * r.unit_cost, 0);
+  const invalid = (rows || []).filter((r) => problems(r).length > 0).length;
+
+  const commit = async () => {
+    if (!rows?.length) return;
+    if (invalid) return setError(`Còn ${invalid} dòng chưa đủ thông tin (tô đỏ). Hãy sửa trước khi xác nhận.`);
+    const newCount = rows.filter((r) => r.mode === 'new').length;
+    if (!confirm(`Nhập ${rows.length} dòng hàng vào kho "${branchName}", tổng ${money(total)}${newCount ? `, tạo ${newCount} hàng mới` : ''}?`)) return;
+    setBusy('save');
+    setError('');
+    try {
+      const p = await api.post<Purchase>('/voice-intake/commit', {
+        branch_id: branchId,
+        supplier_id: supplierId ? Number(supplierId) : null,
+        paid: paid ?? total,
+        note,
+        items: rows.map((r) => ({
+          product_id: r.mode === 'existing' ? r.product!.id : null,
+          new_product: r.mode === 'new' ? { name: r.newName.trim(), base_unit: r.newUnit.trim() || DEFAULT_UNIT, sale_price: r.newSale, cost_price: r.unit_cost, part_no: r.newPartNo.trim() || null } : undefined,
+          unit_name: r.mode === 'new' ? r.newUnit.trim() || DEFAULT_UNIT : r.unit_name,
+          quantity: r.quantity,
+          unit_cost: r.unit_cost,
+          lot_no: r.lot_no.trim(),
+          expiry_date: r.expiry_date || null,
+        })),
+      });
+      toast(`Đã nhập kho – phiếu ${p.code}`);
+      nav('/purchases');
+    } catch (e) {
+      setError((e as Error).message);
+      toast((e as Error).message, true);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const reset = () => { setTranscript(''); setRows(null); setSupplierId(''); setSupplierHeard(null); setPaid(null); setNote(''); setError(''); };
+
+  // ---------- Giao diện ----------
+  if (status && !status.enabled) {
+    return (
+      <div className="card" style={{ maxWidth: 720 }}>
+        <h2>🎤 Nhập kho bằng giọng nói</h2>
+        <div className="alert">{status.reason}</div>
+        <p className="muted">
+          Chủ cửa hàng cần thêm khóa API miễn phí của Groq vào file <code>config.env</code> trên máy chạy phần mềm
+          (dòng <code>GROQ_API_KEY=...</code>) rồi khởi động lại. Xem hướng dẫn trong file <code>HUONG-DAN-CAI-DAT.md</code>.
+        </p>
+        <Link to="/purchases/new" className="btn">Nhập hàng bằng tay</Link>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="page-head">
+        <h1>🎤 Nhập kho bằng giọng nói <span className="muted" style={{ fontSize: 15, fontWeight: 500 }}>· {branchName}</span></h1>
+        <Link to="/purchases" className="btn">← Phiếu nhập</Link>
+      </div>
+
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="voice-box">
+          <button
+            className={`voice-btn ${recording ? 'on' : ''}`}
+            onClick={recording ? stop : start}
+            disabled={!!busy || !status}
+            aria-label={recording ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
+          >
+            {recording ? '■' : '🎤'}
+          </button>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="bold">
+              {recording ? `Đang nghe... ${seconds}s / ${maxSeconds}s – bấm ■ khi nói xong`
+                : busy === 'transcribe' ? 'Đang chuyển giọng nói thành chữ...'
+                : busy === 'parse' ? 'AI đang phân tích danh sách hàng...'
+                : 'Bấm 🎤 và đọc danh sách hàng nhập (nói được nhiều mặt hàng một lần)'}
+            </div>
+            <div className="small muted" style={{ marginTop: 4 }}>
+              Ví dụ: “{status?.example}”
+            </div>
+            {status && <div className="small muted" style={{ marginTop: 2 }}>AI: {status.provider} · {status.sttModel} + {status.llmModel}</div>}
+          </div>
+        </div>
+        <div className="field" style={{ marginTop: 12 }}>
+          <label>Nội dung nhận được (có thể sửa hoặc gõ trực tiếp, rồi bấm Phân tích)</label>
+          <textarea className="input" rows={3} value={transcript} onChange={(e) => setTranscript(e.target.value)} placeholder="Nội dung giọng nói sẽ hiện ở đây..." />
+        </div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+          <button className="btn primary" disabled={!!busy || recording || !transcript.trim()} onClick={() => analyze()}>
+            {busy === 'parse' ? 'Đang phân tích...' : '✨ Phân tích'}
+          </button>
+          {(transcript || rows) && <button className="btn" disabled={!!busy || recording} onClick={reset}>Làm lại từ đầu</button>}
+        </div>
+        {error && <div className="alert" style={{ marginTop: 10 }}>{error}</div>}
+      </div>
+
+      {rows && (
+        <div className="grid grid-main">
+          <div className="card">
+            <h2>
+              Kiểm tra trước khi nhập kho
+              <button className="btn sm" onClick={addRow}>+ Thêm dòng</button>
+            </h2>
+            <p className="small muted" style={{ marginTop: -4 }}>
+              Kho <b>chưa thay đổi</b>. Hãy kiểm tra từng dòng, sửa nếu cần, rồi bấm <b>Xác nhận nhập kho</b>.
+            </p>
+            <div className="table-wrap">
+              <table className="table voice-table">
+                <thead>
+                  <tr>
+                    <th>Nghe được</th>
+                    <th>Hàng hóa</th>
+                    <th>Đơn vị</th>
+                    <th className="r">SL</th>
+                    <th className="r">Giá nhập (₫)</th>
+                    {SHOW_LOT && <th>Số lô *</th>}
+                    {SHOW_LOT && <th>Hạn dùng</th>}
+                    <th className="r">Thành tiền</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.length === 0 && <tr><td colSpan={9} className="empty">Chưa có dòng nào</td></tr>}
+                  {rows.map((r) => {
+                    const prob = problems(r);
+                    const units = r.mode === 'new' ? [] : r.product?.units || [];
+                    return (
+                      <tr key={r.key} className={prob.length ? 'voice-bad' : ''}>
+                        <td className="small mobile-hide" style={{ maxWidth: 180 }}>
+                          {r.spoken.name ? (
+                            <>
+                              “{r.spoken.name}”
+                              {r.spoken.sku && <div className="muted">Mã: {r.spoken.sku}</div>}
+                              {r.spoken.quantity != null && <div className="muted">{r.spoken.quantity} {r.spoken.unit || ''}{r.spoken.unit_price != null ? ` × ${money(r.spoken.unit_price)}` : ''}</div>}
+                            </>
+                          ) : <span className="muted">(thêm tay)</span>}
+                        </td>
+                        <td className="card-title" style={{ minWidth: 240 }}>
+                          <MatchBadge r={r} />
+                          {r.mode === 'existing' ? (
+                            <>
+                              {r.product && <div className="bold" style={{ margin: '4px 0' }}>{r.product.name} <span className="small muted">{r.product.code}</span></div>}
+                              {r.suggestions.length > 0 && (
+                                <select
+                                  className="select"
+                                  style={{ width: '100%', marginBottom: 4 }}
+                                  value={r.product?.id ?? ''}
+                                  onChange={(e) => { const p = r.suggestions.find((s) => s.id === Number(e.target.value)); if (p) choose(r, p); }}
+                                >
+                                  {!r.product && <option value="">— Chọn hàng gợi ý —</option>}
+                                  {r.suggestions.map((s) => <option key={s.id} value={s.id}>{s.name}{s.score != null ? ` (${Math.round(s.score * 100)}%)` : ''}</option>)}
+                                </select>
+                              )}
+                              <Autocomplete<Product>
+                                placeholder="🔍 Tìm hàng khác..."
+                                fetchUrl={(q) => `/products?q=${encodeURIComponent(q)}`}
+                                filter={(p) => p.branch_id === branchId && !p.is_service}
+                                onSelect={(p) => choose(r, toLite(p))}
+                                renderItem={(p) => <><span>{p.name}{p.compatible_models ? <span className="small muted"> · {p.compatible_models}</span> : null}</span><span className="small muted">{p.part_no || p.code}</span></>}
+                              />
+                              <button className="link-btn" onClick={() => update(r.key, { mode: 'new', newName: r.newName || r.spoken.name })}>➕ Tạo hàng mới thay vì chọn</button>
+                            </>
+                          ) : (
+                            <div className="voice-new">
+                              <input className="input sm" placeholder="Tên hàng mới *" value={r.newName} onChange={(e) => update(r.key, { newName: e.target.value })} />
+                              <input className="input sm" placeholder="Mã phụ tùng / OEM" value={r.newPartNo} onChange={(e) => update(r.key, { newPartNo: e.target.value })} />
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                <input className="input sm" style={{ width: 90 }} placeholder="Đơn vị" value={r.newUnit} onChange={(e) => update(r.key, { newUnit: e.target.value })} />
+                                <input className="input sm num" style={{ flex: 1 }} type="number" min={0} placeholder="Giá bán *" value={r.newSale || ''} onChange={(e) => update(r.key, { newSale: Number(e.target.value) || 0 })} />
+                              </div>
+                              <div className="small muted">Giá bán / {r.newUnit || 'đơn vị'}. Thêm đơn vị quy đổi sau ở mục Hàng hóa.</div>
+                              {(r.suggestions.length > 0 || r.product) && (
+                                <button className="link-btn" onClick={() => update(r.key, { mode: 'existing' })}>↩ Chọn hàng có sẵn</button>
+                              )}
+                            </div>
+                          )}
+                          {r.warnings.length > 0 && <div className="small" style={{ color: 'var(--warn)', marginTop: 4 }}>⚠ {r.warnings.join(' · ')}</div>}
+                          {prob.length > 0 && <div className="small down" style={{ marginTop: 2 }}>Cần: {prob.join(', ')}</div>}
+                        </td>
+                        <td>
+                          {r.mode === 'new' ? (
+                            <span>{r.newUnit || DEFAULT_UNIT}</span>
+                          ) : (
+                            <select
+                              className="select"
+                              value={r.unit_name}
+                              disabled={!r.product}
+                              onChange={(e) => {
+                                const oldF = factorOf(r.product, r.unit_name), newF = factorOf(r.product, e.target.value);
+                                update(r.key, { unit_name: e.target.value, unit_cost: Math.round((r.unit_cost / oldF) * newF) });
+                              }}
+                            >
+                              {!units.some((u) => u.unit_name === r.unit_name) && <option value={r.unit_name}>{r.unit_name || '—'}</option>}
+                              {units.map((u) => <option key={u.unit_name} value={u.unit_name}>{u.unit_name}{u.factor > 1 ? ` (${u.factor})` : ''}</option>)}
+                            </select>
+                          )}
+                        </td>
+                        <td className="r"><input className="input sm num" style={{ width: 70 }} type="number" min={1} value={r.quantity} onChange={(e) => update(r.key, { quantity: Number(e.target.value) || 0 })} /></td>
+                        <td className="r"><input className="input sm num" style={{ width: 100 }} type="number" min={0} value={r.unit_cost} onChange={(e) => update(r.key, { unit_cost: Number(e.target.value) || 0 })} /></td>
+                        {SHOW_LOT && <td><input className="input sm" style={{ width: 90 }} value={r.lot_no} onChange={(e) => update(r.key, { lot_no: e.target.value })} /></td>}
+                        {SHOW_LOT && <td><input className="input sm" type="date" value={r.expiry_date} onChange={(e) => update(r.key, { expiry_date: e.target.value })} /></td>}
+                        <td className="r bold nowrap">{money(r.quantity * r.unit_cost)}</td>
+                        <td><button className="icon-btn" title="Bỏ dòng này" onClick={() => setRows(rows.filter((x) => x.key !== r.key))}>✕</button></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="card" style={{ alignSelf: 'start' }}>
+            <div className="field" style={{ marginBottom: 12 }}>
+              <label>Nhà cung cấp</label>
+              <select className="select" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+                <option value="">— Chọn nhà cung cấp —</option>
+                {suppliers?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+              {supplierHeard && <div className="small muted" style={{ marginTop: 4 }}>Nghe được: “{supplierHeard}”{supplierId ? '' : ' – chưa khớp nhà cung cấp nào'}</div>}
+            </div>
+            <div className="pos-row total"><span>Tổng tiền hàng</span><span className="v">{money(total)}</span></div>
+            <div className="pos-row">
+              <span>Tiền trả NCC (₫)</span>
+              <input className="input num" type="number" min={0} value={paid ?? total} onChange={(e) => setPaid(Number(e.target.value) || 0)} />
+            </div>
+            <div className="pos-row"><span>Tính vào công nợ</span><b>{money(Math.max(0, total - (paid ?? total)))}</b></div>
+            <div className="field" style={{ marginTop: 8 }}>
+              <label>Ghi chú</label>
+              <textarea className="input" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+            </div>
+            {invalid > 0 && <div className="alert" style={{ marginTop: 10 }}>Còn {invalid} dòng chưa đủ thông tin.</div>}
+            <button
+              className="btn primary lg"
+              style={{ width: '100%', justifyContent: 'center', marginTop: 12 }}
+              disabled={busy === 'save' || rows.length === 0 || invalid > 0}
+              onClick={commit}
+            >
+              {busy === 'save' ? 'Đang lưu...' : '✔ Xác nhận nhập kho'}
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function MatchBadge({ r }: { r: Row }) {
+  if (r.mode === 'new') return <span className="badge blue">Hàng mới</span>;
+  if (!r.product) return <span className="badge red">Chưa chọn hàng</span>;
+  if (r.picked) return <span className="badge gray">Đã chọn</span>;
+  if (r.status === 'matched')
+    return <span className="badge green">{r.matchedBy === 'sku' ? 'Khớp mã' : 'Khớp tên'}</span>;
+  if (r.status === 'suggest') return <span className="badge yellow">Gợi ý – kiểm tra lại</span>;
+  return <span className="badge gray">Đã chọn</span>;
+}

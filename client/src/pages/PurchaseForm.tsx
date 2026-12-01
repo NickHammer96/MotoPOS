@@ -119,6 +119,7 @@ export default function PurchaseForm() {
           <span className="muted" style={{ fontSize: 15, fontWeight: 500 }}>· {original?.branch_name || branchName}</span>
         </h1>
         {original && <Link to="/purchases" className="btn">← Quay lại</Link>}
+        {!original && <Link to="/purchases/voice" className="btn">🎤 Nhập bằng giọng nói</Link>}
       </div>
 
       {original && (
