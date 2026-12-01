@@ -405,3 +405,16 @@ table.table { width: 100%; border-collapse: collapse; }
 .voice-modes button span { display: block; font-weight: 400; font-size: 12px; color: var(--muted); margin-top: 2px; }
 .voice-modes button.active { border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 1px var(--brand) inset; }
 .voice-modes button:disabled { opacity: .55; cursor: not-allowed; }
+
+/* ---------- Bán hàng bằng giọng nói ---------- */
+.voice-pos-btn { background: rgba(255,255,255,.15); color: #fff; white-space: nowrap; }
+.voice-pos-btn.on { background: #dc2626; color: #fff; animation: voice-blink 1.2s infinite; }
+.voice-sale { border-bottom: 1px solid var(--border); background: var(--brand-soft); padding: 8px 12px; display: grid; gap: 6px; }
+.voice-sale-live { display: flex; align-items: center; gap: 10px; }
+.voice-sale-text { flex: 1; font-size: 15px; }
+.voice-sale-live .voice-dot, .voice-sale-live .spinner-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.voice-sale-live .voice-dot { background: #dc2626; animation: voice-blink 1.2s infinite; }
+.voice-sale-live .spinner-dot { background: var(--brand); animation: voice-blink .6s infinite; }
+.voice-sale-pick { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
+.voice-sale-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+@keyframes voice-blink { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }

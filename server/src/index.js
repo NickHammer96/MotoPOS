@@ -11,6 +11,7 @@ import { ROOT_DIR } from './config.js';
 import { db, DB_FILE } from './db.js';
 import { seedDemoData } from './seed.js';
 import { voiceRouter } from './voice-intake.js';
+import { voiceSaleRouter } from './voice-sale.js';
 
 const PORT = Number(process.env.PORT || 4001);
 const HOST = process.env.HOST || '';
@@ -42,6 +43,7 @@ app.use('/api/users', usersRouter);
 app.use('/api/backups', backupRouter);
 app.use('/api/branches', requireAuth, branchesRouter);
 app.use('/api/voice-intake', requireAuth, voiceRouter); // nhập kho bằng giọng nói (AI)
+app.use('/api/voice-sale', requireAuth, voiceSaleRouter); // bán hàng bằng giọng nói (mọi nhân viên)
 app.use('/api', requireAuth, api);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Không tìm thấy API' }));
 

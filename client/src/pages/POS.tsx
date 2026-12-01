@@ -4,6 +4,7 @@ import { api, Customer, fmtDateTime, Invoice, money, PAYMENT_LABEL, Product, qty
 import { BranchSwitcher, useAuth, UserMenu } from '../components/auth';
 import { Logo } from '../components/Logo';
 import { Autocomplete, Modal, toast, useResponsiveTables } from '../components/ui';
+import { useVoiceSale, VoiceCartLine, VoiceSalePanel } from '../components/VoiceSale';
 
 interface Line {
   key: string;
@@ -55,6 +56,22 @@ export default function POS() {
     });
   };
 
+  // Bán hàng bằng giọng nói: cộng dồn nếu đã có cùng hàng + cùng đơn vị trong giỏ
+  const addVoiceLines = (add: VoiceCartLine[]) => {
+    setError('');
+    setLines((ls) => {
+      let next = ls;
+      for (const a of add) {
+        const ex = next.find((l) => l.product.id === a.product.id && l.unit_name === a.unit_name);
+        next = ex
+          ? next.map((l) => (l === ex ? { ...l, quantity: l.quantity + a.quantity } : l))
+          : [...next, { key: `${a.product.id}-${Date.now()}-${next.length}`, ...a }];
+      }
+      return next;
+    });
+  };
+  const voice = useVoiceSale(branchId, addVoiceLines);
+
   const update = (key: string, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   const reset = (focus = true) => {
@@ -98,6 +115,7 @@ export default function POS() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F3') { e.preventDefault(); searchRef.current?.focus(); }
       if (e.key === 'F9') { e.preventDefault(); checkout(); }
+      if (e.key === 'F4' && voice.supported) { e.preventDefault(); voice.toggle(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -132,6 +150,16 @@ export default function POS() {
             </>
           )}
         />
+        {voice.supported && (
+          <button
+            className={`pos-btn voice-pos-btn${voice.listening ? ' on' : ''}`}
+            onClick={voice.toggle}
+            disabled={voice.busy}
+            title="Bán hàng bằng giọng nói (F4): nói tên hàng và số lượng"
+          >
+            {voice.listening ? '■' : '🎤'}<span className="hide-mobile"> {voice.listening ? 'Xong' : 'Nói (F4)'}</span>
+          </button>
+        )}
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
           <BranchSwitcher allowAll={false} />
           <Link to="/invoices" className="pos-btn hide-mobile" style={{ background: 'rgba(255,255,255,.15)', color: '#fff' }}>Hóa đơn</Link>
@@ -142,6 +170,7 @@ export default function POS() {
 
       <div className="pos-body">
         <div className="card pos-cart">
+          <VoiceSalePanel v={voice} />
           <div className="table-wrap">
             <table className="table">
               <thead>
@@ -161,6 +190,7 @@ export default function POS() {
                     <td colSpan={7} className="empty" style={{ padding: '80px 10px' }}>
                       <div style={{ fontSize: 40 }}>🛒</div>
                       Tìm và chọn phụ tùng hoặc dịch vụ ở ô tìm kiếm phía trên để thêm vào hóa đơn
+                      {voice.supported && <div className="small" style={{ marginTop: 6 }}>hoặc bấm 🎤 (F4) và nói{voice.example ? `, VD: “${voice.example}”` : ''}</div>}
                     </td>
                   </tr>
                 )}

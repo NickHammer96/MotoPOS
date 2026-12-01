@@ -56,6 +56,18 @@ Bấm nút **🛒 Bán hàng** trên thanh menu.
 - Nếu báo **"Không đủ tồn kho"**, nghĩa là trong kho không đủ số lượng để bán. Kiểm tra lại ở **Hàng hóa**.
 - Giá vốn được tính **nhập trước xuất trước**: hàng nhập đợt trước được bán trước, nên lợi nhuận tính đúng theo giá nhập thực tế.
 
+### Bán hàng bằng giọng nói 🎤 (mọi nhân viên)
+
+1. Bấm nút **🎤 Nói** cạnh ô tìm kiếm (phím tắt **F4**). Lần đầu trình duyệt hỏi quyền micro: bấm **Cho phép**.
+2. Nói tên hàng và số lượng, VD: *"2 cái bugi NGK, 1 bộ má phanh trước Vision, công thay nhớt"*.
+   Chữ hiện ngay trong lúc nói. Nói xong ngừng khoảng 2 giây là phần mềm tự dừng, hoặc bấm **■ Xong**.
+3. Hàng nhận ra chắc chắn được **thêm thẳng vào giỏ** với đúng đơn vị và giá bán. Nói được cả **dịch vụ / tiền công** (VD "công thay nhớt"). Nói thêm hàng đã có trong giỏ thì số lượng được cộng dồn.
+4. Tên chưa rõ (VD chỉ nói "má phanh" mà có cả má phanh trước và sau) hiện ở khung trên giỏ hàng: **bấm chọn đúng hàng**, hoặc ✕ để bỏ qua.
+5. Kiểm tra giỏ hàng rồi **THANH TOÁN** như bình thường. Nói **không** tự tạo hóa đơn.
+
+**Mẹo:** nói số lượng **trước** tên (VD "2 cái bugi") hoặc **sau** tên (VD "bugi 2 cái") đều được; không nói số lượng thì tính là 1.
+Dùng trên **Chrome, Edge hoặc Safari** và cần Internet. Hầu hết câu nói được xử lý ngay trên máy chủ (không tốn lượt AI); chỉ câu khó mới nhờ AI (nếu chủ cửa hàng đã cài khóa AI ở mục 7).
+
 ---
 
 ## 3. Các màn hình khác

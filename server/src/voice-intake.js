@@ -128,13 +128,14 @@ export function nameScore(spoken, productName) {
   return Math.min(1, score);
 }
 
-function loadCatalog(branchId) {
+/** withServices: bán hàng thì gồm cả dịch vụ / tiền công; nhập kho thì không */
+export function loadCatalog(branchId, { withServices = false } = {}) {
   const products = db
     .prepare(
       `SELECT id, code, barcode, part_no, brand, compatible_models, name, base_unit, cost_price, sale_price FROM products
-       WHERE active = 1 AND is_service = 0 AND branch_id = ? ORDER BY name`
+       WHERE active = 1 AND (is_service = 0 OR ?) AND branch_id = ? ORDER BY name`
     )
-    .all(branchId);
+    .all(withServices ? 1 : 0, branchId);
   const units = db
     .prepare(`SELECT u.product_id, u.unit_name, u.factor FROM product_units u JOIN products p ON p.id = u.product_id WHERE p.branch_id = ?`)
     .all(branchId);
