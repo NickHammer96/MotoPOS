@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, Customer, fmtDate, fmtDateTime, Invoice, money } from '../api';
+import { useAuth } from '../components/auth';
 import { Modal, toast, useDebounced, useFetch } from '../components/ui';
 
 export default function Customers() {
@@ -8,6 +9,17 @@ export default function Customers() {
   const { data, reload } = useFetch<Customer[]>(`/customers${dq ? `?q=${encodeURIComponent(dq)}` : ''}`);
   const [editing, setEditing] = useState<Customer | 'new' | null>(null);
   const [viewing, setViewing] = useState<number | null>(null);
+  const { isAdmin } = useAuth();
+  const remove = async (c: Customer) => {
+    if (!confirm(`Xóa khách hàng "${c.name}"?\nHóa đơn cũ của khách vẫn được giữ lại (ghi là Khách lẻ). Không hoàn tác được.`)) return;
+    try {
+      await api.del(`/customers/${c.id}`);
+      toast('Đã xóa khách hàng');
+      reload();
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
 
   return (
     <>
@@ -32,7 +44,10 @@ export default function Customers() {
                   <td>{c.address || '—'}</td>
                   <td>{fmtDate(c.created_at)}</td>
                   <td className="r bold">{money(c.total_spent)}</td>
-                  <td className="r"><button className="btn sm" onClick={(e) => { e.stopPropagation(); setEditing(c); }}>Sửa</button></td>
+                  <td className="r nowrap">
+                    <button className="btn sm" onClick={(e) => { e.stopPropagation(); setEditing(c); }}>Sửa</button>
+                    {isAdmin && <button className="btn sm danger" style={{ marginLeft: 6 }} onClick={(e) => { e.stopPropagation(); remove(c); }}>Xóa</button>}
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -8,6 +8,16 @@ export default function Suppliers() {
   const dq = useDebounced(q);
   const { data, reload } = useFetch<Supplier[]>(`/suppliers${dq ? `?q=${encodeURIComponent(dq)}` : ''}`);
   const [editing, setEditing] = useState<Supplier | 'new' | null>(null);
+  const remove = async (s: Supplier) => {
+    if (!confirm(`Xóa nhà cung cấp "${s.name}"?\nPhiếu nhập cũ vẫn được giữ lại. Không hoàn tác được.`)) return;
+    try {
+      await api.del(`/suppliers/${s.id}`);
+      toast('Đã xóa nhà cung cấp');
+      reload();
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
 
   return (
     <>
@@ -33,7 +43,10 @@ export default function Suppliers() {
                   <td>{s.tax_code || '—'}</td>
                   <td className="r">{money(s.total_purchased)}</td>
                   <td className="r">{(s.debt || 0) > 0 ? <span className="badge red">{money(s.debt)}</span> : '0'}</td>
-                  <td className="r"><button className="btn sm" onClick={() => setEditing(s)}>Sửa</button></td>
+                  <td className="r nowrap">
+                    <button className="btn sm" onClick={() => setEditing(s)}>Sửa</button>
+                    <button className="btn sm danger" style={{ marginLeft: 6 }} onClick={() => remove(s)}>Xóa</button>
+                  </td>
                 </tr>
               ))}
             </tbody>

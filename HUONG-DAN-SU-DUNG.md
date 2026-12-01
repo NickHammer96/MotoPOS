@@ -166,6 +166,13 @@ Vào **Hóa đơn**, mở hóa đơn và bấm **Hủy hóa đơn**. Hàng đư�
 - **Nhân viên → + Thêm tài khoản**: chọn vai trò và **chi nhánh làm việc**.
 - Khi nhân viên nghỉ việc: mở tài khoản đó, bấm **Sửa**, rồi bỏ chọn **Cho phép đăng nhập**.
 
+### Xóa dữ liệu
+- **Khách hàng / Nhà cung cấp:** bấm **Xóa** ở cuối dòng. Hóa đơn, phiếu nhập cũ vẫn được giữ (khách cũ ghi là *Khách lẻ*). Nhà cung cấp còn nợ thì phải trả hết nợ mới xóa được.
+- **Hàng hóa:** mở hàng hóa và bấm **Xóa**.
+- **Hóa đơn / Phiếu nhập:** phải **Hủy** trước (để hàng được trả lại / rút khỏi kho), sau đó mới có nút **🗑 Xóa hẳn**.
+- **Tài khoản nhân viên:** bấm **Xóa** nếu tài khoản chưa bán / nhập hàng lần nào. Đã có hóa đơn thì chỉ khóa được (bỏ chọn *Cho phép đăng nhập*), để hóa đơn cũ vẫn biết ai bán.
+- **Xóa toàn bộ dữ liệu** (Thiết lập, cuối trang): xóa hết hàng hóa, tồn kho, hóa đơn, phiếu nhập, khách hàng, nhà cung cấp – dùng để **xóa dữ liệu mẫu trước khi bán thật**. Giữ lại tài khoản và chi nhánh. Phải gõ chữ **XOA** để xác nhận; phần mềm tự sao lưu trước khi xóa.
+
 ### Sao lưu
 - Phần mềm **tự sao lưu mỗi 24 giờ**. Muốn sao lưu ngay, vào **Thiết lập → Sao lưu dữ liệu** và bấm **Sao lưu ngay**.
 - Nên đặt thư mục sao lưu trong **Google Drive** để có bản sao trên mạng. Xem *HUONG-DAN-CAI-DAT.md*, Bước 6.

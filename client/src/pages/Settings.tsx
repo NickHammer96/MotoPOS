@@ -21,6 +21,7 @@ export default function Settings() {
         <Branches />
         <Users />
         <Backups />
+        <ResetData />
       </div>
     </>
   );
@@ -133,6 +134,17 @@ function Users() {
     }
   };
 
+  const remove = async (u: User) => {
+    if (!confirm(`Xóa tài khoản "${u.username}" (${u.full_name})? Không hoàn tác được.`)) return;
+    try {
+      await api.del(`/users/${u.id}`);
+      toast(`Đã xóa tài khoản ${u.username}`);
+      reload();
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+
   return (
     <div className="card">
       <h2>
@@ -169,6 +181,7 @@ function Users() {
                     <button className="btn sm" style={{ marginRight: 6 }} onClick={() => unlock(u)}>Mở khóa</button>
                   ) : null}
                   <button className="btn sm" onClick={() => setEditing(u)}>Sửa</button>
+                  {u.id !== me.id && <button className="btn sm danger" style={{ marginLeft: 6 }} onClick={() => remove(u)}>Xóa</button>}
                 </td>
               </tr>
             ))}
@@ -319,6 +332,57 @@ function Backups() {
             </table>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+/** Xóa toàn bộ dữ liệu kinh doanh (VD: xóa dữ liệu mẫu trước khi bán thật) */
+function ResetData() {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post<{ backup: string }>('/reset-data', { confirm: text });
+      toast(`Đã xóa toàn bộ dữ liệu. Bản sao lưu trước khi xóa: ${r.backup}`);
+      setTimeout(() => window.location.reload(), 1500);
+    } catch (e) {
+      toast((e as Error).message, true);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card">
+      <h2>Xóa toàn bộ dữ liệu</h2>
+      <p className="small muted" style={{ marginTop: -6 }}>
+        Xóa <b>hàng hóa, tồn kho, hóa đơn, phiếu nhập, khách hàng, nhà cung cấp, nhóm hàng</b> – dùng để xóa dữ liệu mẫu trước khi bán thật.
+        Giữ lại tài khoản, chi nhánh. Phần mềm tự sao lưu trước khi xóa.
+      </p>
+      <button className="btn danger" onClick={() => { setText(''); setOpen(true); }}>🗑 Xóa toàn bộ dữ liệu…</button>
+      {open && (
+        <Modal
+          title="Xóa toàn bộ dữ liệu"
+          onClose={() => setOpen(false)}
+          footer={
+            <>
+              <button className="btn" onClick={() => setOpen(false)}>Không xóa</button>
+              <button className="btn primary" style={{ background: 'var(--danger)', borderColor: 'var(--danger)' }} disabled={busy || text.trim().toUpperCase() !== 'XOA'} onClick={run}>
+                {busy ? 'Đang xóa...' : 'Xóa toàn bộ'}
+              </button>
+            </>
+          }
+        >
+          <p style={{ marginTop: 0, lineHeight: 1.6 }}>
+            Toàn bộ hàng hóa, tồn kho, hóa đơn, phiếu nhập, khách hàng, nhà cung cấp sẽ bị xóa. Tài khoản và chi nhánh được giữ lại.
+            Trước khi xóa phần mềm tự tạo một bản sao lưu.
+          </p>
+          <div className="field">
+            <label>Gõ chữ <b>XOA</b> để xác nhận</label>
+            <input className="input" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+          </div>
+        </Modal>
       )}
     </div>
   );

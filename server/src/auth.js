@@ -291,3 +291,18 @@ usersRouter.put('/:id', (req, res) => {
   if (!active || req.body.password) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
   res.json({ ok: true });
 });
+
+// Xóa tài khoản: chỉ khi chưa từng bán / nhập hàng (để hóa đơn cũ vẫn biết ai bán). Đã có thì cho "Ngừng hoạt động".
+usersRouter.delete('/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  if (!u) throw new HttpError(404, 'Không tìm thấy tài khoản');
+  if (id === req.user.id) throw new HttpError(400, 'Không thể tự xóa tài khoản đang đăng nhập');
+  if (u.role === 'admin' && db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1 AND id != ?").get(id).n === 0) {
+    throw new HttpError(400, 'Phải còn ít nhất một tài khoản chủ cửa hàng đang hoạt động');
+  }
+  const used = db.prepare('SELECT (SELECT COUNT(*) FROM invoices WHERE user_id = ?) + (SELECT COUNT(*) FROM purchases WHERE user_id = ?) AS n').get(id, id).n;
+  if (used > 0) throw new HttpError(400, 'Tài khoản này đã có hóa đơn / phiếu nhập nên không xóa được. Hãy bấm Sửa → bỏ chọn "Đang hoạt động" để khóa tài khoản.');
+  db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  res.json({ ok: true });
+});

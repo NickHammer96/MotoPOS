@@ -1,5 +1,6 @@
 import express from 'express';
 import { requireAdmin } from './auth.js';
+import { runBackup } from './backup.js';
 import { assertBranch, branchScope, writeBranch } from './branch.js';
 import { db, HttpError, nextCode, unaccent } from './db.js';
 import {
@@ -239,6 +240,17 @@ api.put('/customers/:id', (req, res) => {
   res.json(db.prepare('SELECT * FROM customers WHERE id = ?').get(Number(req.params.id)));
 });
 
+// Xóa khách hàng: hóa đơn cũ vẫn giữ (ghi là khách lẻ)
+api.delete('/customers/:id', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!db.prepare('SELECT 1 FROM customers WHERE id = ?').get(id)) throw new HttpError(404, 'Không tìm thấy khách hàng');
+  db.transaction(() => {
+    db.prepare('UPDATE invoices SET customer_id = NULL WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM customers WHERE id = ?').run(id);
+  })();
+  res.json({ ok: true });
+});
+
 // ---------- Nhà cung cấp (dùng chung, chỉ chủ cửa hàng) ----------
 api.get('/suppliers', requireAdmin, (req, res) => {
   const rows = db
@@ -264,6 +276,19 @@ api.put('/suppliers/:id', requireAdmin, (req, res) => {
   db.prepare('UPDATE suppliers SET name = ?, phone = ?, address = ?, tax_code = ? WHERE id = ?')
     .run(required(b.name, 'tên nhà cung cấp'), b.phone || null, b.address || null, b.tax_code || null, Number(req.params.id));
   res.json(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(Number(req.params.id)));
+});
+
+// Xóa nhà cung cấp: không cho xóa khi còn nợ; phiếu nhập cũ vẫn giữ
+api.delete('/suppliers/:id', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!db.prepare('SELECT 1 FROM suppliers WHERE id = ?').get(id)) throw new HttpError(404, 'Không tìm thấy nhà cung cấp');
+  const debt = db.prepare("SELECT COALESCE(SUM(total - paid), 0) AS d FROM purchases WHERE supplier_id = ? AND status = 'completed'").get(id).d;
+  if (debt > 0) throw new HttpError(400, 'Nhà cung cấp này còn nợ chưa trả hết nên không xóa được. Hãy trả hết nợ trước.');
+  db.transaction(() => {
+    db.prepare('UPDATE purchases SET supplier_id = NULL WHERE supplier_id = ?').run(id);
+    db.prepare('DELETE FROM suppliers WHERE id = ?').run(id);
+  })();
+  res.json({ ok: true });
 });
 
 // ---------- Hóa đơn (theo chi nhánh) ----------
@@ -297,6 +322,15 @@ api.post('/invoices/:id/cancel', requireAdmin, (req, res) => {
   const inv = getInvoice(Number(req.params.id));
   assertBranch(req, inv.branch_id, 'Không tìm thấy hóa đơn');
   res.json(cancelInvoice(inv.id));
+});
+
+// Xóa hẳn hóa đơn: chỉ hóa đơn ĐÃ HỦY (hàng đã được trả lại kho khi hủy)
+api.delete('/invoices/:id', requireAdmin, (req, res) => {
+  const inv = getInvoice(Number(req.params.id));
+  assertBranch(req, inv.branch_id, 'Không tìm thấy hóa đơn');
+  if (inv.status !== 'cancelled') throw new HttpError(400, 'Chỉ xóa được hóa đơn đã hủy. Hãy hủy hóa đơn trước (hàng sẽ được trả lại kho).');
+  db.prepare('DELETE FROM invoices WHERE id = ?').run(inv.id);
+  res.json({ ok: true });
 });
 
 // ---------- Nhập hàng (theo chi nhánh, chỉ chủ cửa hàng) ----------
@@ -456,4 +490,33 @@ api.get('/reports/sales', requireAdmin, (req, res) => {
     )
     .all(p);
   res.json({ from, to, byDay, byProduct, byPayment, byBranch });
+});
+
+// Xóa hẳn phiếu nhập: chỉ phiếu ĐÃ HỦY (hàng đã được rút khỏi kho khi hủy)
+api.delete('/purchases/:id', requireAdmin, (req, res) => {
+  const p = getPurchase(Number(req.params.id));
+  assertBranch(req, p.branch_id, 'Không tìm thấy phiếu nhập');
+  if (p.status !== 'cancelled') throw new HttpError(400, 'Chỉ xóa được phiếu nhập đã hủy. Hãy hủy phiếu trước.');
+  db.prepare('DELETE FROM purchases WHERE id = ?').run(p.id);
+  res.json({ ok: true });
+});
+
+// ---------- Xóa toàn bộ dữ liệu kinh doanh (làm lại từ đầu) ----------
+// Giữ lại: tài khoản, chi nhánh, cài đặt. Tự sao lưu trước khi xóa.
+api.post('/reset-data', requireAdmin, async (req, res, next) => {
+  try {
+    if (String(req.body.confirm || '').trim().toUpperCase() !== 'XOA') throw new HttpError(400, 'Gõ đúng chữ XOA để xác nhận');
+    const backup = await runBackup();
+    db.transaction(() => {
+      db.exec(`
+        DELETE FROM invoice_item_batches; DELETE FROM invoice_items; DELETE FROM invoices;
+        DELETE FROM purchase_items; DELETE FROM purchases; DELETE FROM batches;
+        DELETE FROM product_units; DELETE FROM products; DELETE FROM categories;
+        DELETE FROM customers; DELETE FROM suppliers;
+      `);
+    })();
+    res.json({ ok: true, backup });
+  } catch (e) {
+    next(e);
+  }
 });

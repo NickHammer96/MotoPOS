@@ -119,6 +119,25 @@ function PurchaseDetail({ id, onChanged }: { id: number; onChanged: () => void }
           <Link to={`/purchases/${p.id}/edit`} className="btn primary">✎ Sửa phiếu</Link>
         </div>
       )}
+      {cancelled && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+          <button
+            className="btn danger"
+            onClick={async () => {
+              if (!confirm(`Xóa hẳn phiếu nhập ${p.code}? Phiếu sẽ biến mất khỏi danh sách. Không hoàn tác được.`)) return;
+              try {
+                await api.del(`/purchases/${p.id}`);
+                toast('Đã xóa phiếu nhập');
+                onChanged();
+              } catch (e) {
+                toast((e as Error).message, true);
+              }
+            }}
+          >
+            🗑 Xóa hẳn phiếu nhập
+          </button>
+        </div>
+      )}
       {cancelling && (
         <CancelPurchaseModal
           purchase={p}

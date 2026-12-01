@@ -86,12 +86,24 @@ function InvoiceDetail({ id, onChanged }: { id: number; onChanged: () => void })
     }
   };
 
+  const remove = async () => {
+    if (!confirm(`Xóa hẳn hóa đơn ${inv.code}? Hóa đơn sẽ biến mất khỏi danh sách. Không hoàn tác được.`)) return;
+    try {
+      await api.del(`/invoices/${inv.id}`);
+      toast('Đã xóa hóa đơn');
+      onChanged();
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+
   return (
     <div style={{ maxWidth: 760 }}>
       <ReceiptBody invoice={inv} />
       {inv.note && <div className="muted" style={{ marginTop: 6 }}>Ghi chú: {inv.note}</div>}
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 10 }}>
         {isAdmin && inv.status === 'completed' && <button className="btn danger" onClick={cancel}>Hủy hóa đơn</button>}
+        {isAdmin && inv.status === 'cancelled' && <button className="btn danger" onClick={remove}>🗑 Xóa hẳn hóa đơn</button>}
       </div>
     </div>
   );
