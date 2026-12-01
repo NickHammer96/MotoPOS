@@ -58,3 +58,39 @@ export function getSpeechRec(): (new () => SRInstance) | undefined {
 }
 /** Điện thoại: không ghi âm song song (có máy không cho 2 chức năng cùng dùng micro) */
 export const isPhone = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+
+/** Thời gian im lặng thì coi như đã nói xong */
+export const SILENCE_MS = 2500;
+
+/**
+ * Theo dõi âm lượng micro: sau khi đã nghe thấy tiếng nói, im lặng liên tục ms mili giây → gọi onSilence (một lần).
+ * Trả về hàm dừng theo dõi. Trình duyệt không hỗ trợ thì không làm gì.
+ */
+export function watchSilence(stream: MediaStream, onSilence: () => void, ms = SILENCE_MS): () => void {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    let heard = false;
+    let quietSince = 0;
+    let done = false;
+    const timer = window.setInterval(() => {
+      analyser.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      const loud = Math.sqrt(sum / buf.length) > 0.02;
+      const now = Date.now();
+      if (loud) { heard = true; quietSince = 0; return; }
+      if (!heard) return;
+      if (!quietSince) quietSince = now;
+      if (!done && now - quietSince >= ms) { done = true; stop(); onSilence(); }
+    }, 100);
+    const stop = () => { window.clearInterval(timer); ctx.close().catch(() => undefined); };
+    return stop;
+  } catch {
+    return () => undefined;
+  }
+}

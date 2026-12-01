@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api, money, Product, Purchase, Supplier } from '../api';
 import { useAuth } from '../components/auth';
 import { Autocomplete, toast, useFetch } from '../components/ui';
-import { errText, getSpeechRec, isPhone, pickMime, SRInstance, toWav16k } from '../voice';
+import { errText, getSpeechRec, isPhone, pickMime, SILENCE_MS, SRInstance, toWav16k, watchSilence } from '../voice';
 
 /** Phần riêng của MotoPOS: phụ tùng không có số lô/hạn dùng; hàng mới có thêm mã phụ tùng */
 const SHOW_LOT = false;
@@ -99,9 +99,14 @@ export default function VoicePurchase() {
   const liveBaseRef = useRef(''); // nội dung có sẵn trước lần nói này
   const liveFinalRef = useRef(''); // phần đã chốt của lần nói này
   const liveErrRef = useRef('');
+  const silenceRef = useRef<number>(); // ⚡: hẹn giờ tự dừng khi ngừng nói
+  const unwatchRef = useRef<() => void>(); // 🎯: theo dõi âm lượng micro
+  const analyzedRef = useRef(''); // nội dung đã phân tích gần nhất (gõ tay thì phân tích lại khi khác)
 
   useEffect(() => () => {
     window.clearInterval(timerRef.current);
+    window.clearTimeout(silenceRef.current);
+    unwatchRef.current?.();
     liveOnRef.current = false;
     srRef.current?.abort();
     recRef.current?.stream.getTracks().forEach((t) => t.stop());
@@ -158,6 +163,9 @@ export default function VoicePurchase() {
         else interim += r[0].transcript;
       }
       setTranscript(joinText(liveBaseRef.current, liveFinalRef.current + interim));
+      // Ngừng nói một lúc → tự dừng và phân tích (giống trang bán hàng)
+      window.clearTimeout(silenceRef.current);
+      silenceRef.current = window.setTimeout(stopAll, SILENCE_MS);
     };
     sr.onerror = (e) => {
       if (e.error === 'no-speech' || e.error === 'aborted') return;
@@ -189,6 +197,7 @@ export default function VoicePurchase() {
 
   const finishLive = () => {
     window.clearInterval(timerRef.current);
+    window.clearTimeout(silenceRef.current);
     if (recRef.current?.state === 'recording') recRef.current.stop();
     setRecording(false);
     const spoken = liveFinalRef.current.trim();
@@ -204,10 +213,12 @@ export default function VoicePurchase() {
     const base = transcript.trim();
     await startRecorder((blob) => {
       window.clearInterval(timerRef.current);
+      unwatchRef.current?.();
       setRecording(false);
       setLastAudio(blob.size > 1000 ? { blob, base } : null);
       sendAudio(blob, base);
     });
+    if (recRef.current) unwatchRef.current = watchSilence(recRef.current.stream, stopAll);
     setRecording(true);
     startTimer(stopAll);
   };
@@ -259,6 +270,7 @@ export default function VoicePurchase() {
   // ---------- Phân tích ----------
   const analyze = async (text = transcript) => {
     if (!text.trim()) return setError('Chưa có nội dung. Hãy bấm ghi âm hoặc gõ nội dung.');
+    analyzedRef.current = text.trim();
     setError('');
     setBusy('parse');
     try {
@@ -358,7 +370,7 @@ export default function VoicePurchase() {
     }
   };
 
-  const reset = () => { setTranscript(''); setRows(null); setLastAudio(null); setSupplierId(''); setSupplierHeard(null); setPaid(null); setNote(''); setError(''); };
+  const reset = () => { analyzedRef.current = ''; setTranscript(''); setRows(null); setLastAudio(null); setSupplierId(''); setSupplierHeard(null); setPaid(null); setNote(''); setError(''); };
 
   // ---------- Giao diện ----------
   if (status && !status.enabled) {
@@ -396,7 +408,7 @@ export default function VoicePurchase() {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="bold">
               {recording
-                ? `Đang nghe... ${seconds}s / ${maxSeconds}s – ${mode === 'live' ? 'chữ hiện ngay bên dưới, ' : ''}bấm ■ khi nói xong`
+                ? `Đang nghe... ${seconds}s / ${maxSeconds}s – ${mode === 'live' ? 'chữ hiện ngay bên dưới, ' : ''}ngừng nói khoảng 2 giây là tự phân tích (hoặc bấm ■)`
                 : busy === 'transcribe' ? 'AI đang chuyển giọng nói thành chữ...'
                 : busy === 'parse' ? 'AI đang phân tích danh sách hàng...'
                 : 'Bấm 🎤 và đọc danh sách hàng nhập (nói được nhiều mặt hàng một lần)'}
@@ -429,13 +441,23 @@ export default function VoicePurchase() {
           </button>
         </div>
         <div className="field" style={{ marginTop: 12 }}>
-          <label>Nội dung nhận được (có thể sửa hoặc gõ trực tiếp, rồi bấm Phân tích)</label>
-          <textarea className="input" rows={3} value={transcript} onChange={(e) => setTranscript(e.target.value)} placeholder="Nội dung giọng nói sẽ hiện ở đây..." />
+          <label>Nội dung nhận được (có thể sửa hoặc gõ trực tiếp – nhấn Enter là tự phân tích lại)</label>
+          <textarea
+            className="input"
+            rows={3}
+            value={transcript}
+            onChange={(e) => setTranscript(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (!busy && !recording && transcript.trim()) analyze();
+              }
+            }}
+            onBlur={() => { if (!busy && !recording && transcript.trim() && transcript.trim() !== analyzedRef.current) analyze(); }}
+            placeholder="Nội dung giọng nói sẽ hiện ở đây..."
+          />
         </div>
         <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-          <button className="btn primary" disabled={!!busy || recording || !transcript.trim()} onClick={() => analyze()}>
-            {busy === 'parse' ? 'Đang phân tích...' : '✨ Phân tích'}
-          </button>
           {mode === 'live' && lastAudio && !recording && (
             <button className="btn" disabled={!!busy} onClick={() => sendAudio(lastAudio.blob, lastAudio.base)} title="Gửi lại đoạn vừa nói cho AI nghe – chính xác hơn với mã phụ tùng, tên riêng">
               {busy === 'transcribe' ? 'AI đang nghe lại...' : '🎯 Nhận dạng lại bằng AI'}

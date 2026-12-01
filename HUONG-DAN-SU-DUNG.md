@@ -212,8 +212,8 @@ Máy chạy phần mềm đang tắt, mất mạng, hoặc MotoPOS chưa chạy.
    - **🎯 Chính xác**: AI nghe sau khi bạn nói xong – chậm hơn vài giây nhưng nhận mã phụ tùng, tên riêng tốt hơn.
 3. Bấm nút **🎤**, cho phép trình duyệt dùng micro, rồi đọc. Ví dụ:
    “Nhập 10 bộ má phanh trước Vision giá 62 nghìn, 2 thùng nhớt Honda 0.8 lít giá 1 triệu 7 một thùng, mã 06455-KVB-951 thêm 5 bộ. Nhà cung cấp Minh Phát.”
-   Nói xong bấm **■**. Mỗi lần nói tối đa 2 phút. Có thể bấm 🎤 nói tiếp, nội dung được nối thêm.
-4. Nội dung nghe được hiện trong ô chữ. Nếu sai, **sửa trực tiếp** rồi bấm **✨ Phân tích**. Cũng có thể **gõ hoặc dán** nội dung thay vì nói.
+   Nói xong **ngừng khoảng 2 giây** là phần mềm tự dừng và **tự phân tích ngay** (hoặc bấm **■**). Mỗi lần nói tối đa 2 phút. Có thể bấm 🎤 nói tiếp, nội dung được nối thêm.
+4. Nội dung nghe được hiện trong ô chữ. Nếu sai, **sửa trực tiếp** rồi nhấn **Enter** để phân tích lại. Cũng có thể **gõ hoặc dán** nội dung thay vì nói.
 5. Bảng **Kiểm tra trước khi nhập kho** hiện từng dòng:
    - 🟢 **Khớp mã / Khớp tên**: đã tìm đúng hàng có sẵn.
    - 🟡 **Gợi ý – kiểm tra lại**: tên chưa chắc chắn. Chọn đúng hàng trong danh sách gợi ý, hoặc bấm **🔍 Tìm hàng khác**.

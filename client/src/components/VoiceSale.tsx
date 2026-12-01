@@ -3,7 +3,7 @@
 // Không tạo hóa đơn – nhân viên vẫn kiểm tra giỏ và bấm Thanh toán như bình thường.
 import { useEffect, useRef, useState } from 'react';
 import { api, Product } from '../api';
-import { errText, getSpeechRec, pickMime, SRInstance, toWav16k } from '../voice';
+import { errText, getSpeechRec, pickMime, SRInstance, toWav16k, watchSilence } from '../voice';
 import { toast } from './ui';
 
 export interface VoiceCartLine { product: Product; unit_name: string; factor: number; unit_price: number; quantity: number }
@@ -142,7 +142,9 @@ export function useVoiceSale(branchId: number | null, onAdd: (lines: VoiceCartLi
     const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     const chunks: Blob[] = [];
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const unwatch = watchSilence(stream, () => rec.state === 'recording' && rec.stop(), SILENCE_MS);
     rec.onstop = async () => {
+      unwatch();
       clearTimers();
       stream.getTracks().forEach((t) => t.stop());
       recRef.current = null;
