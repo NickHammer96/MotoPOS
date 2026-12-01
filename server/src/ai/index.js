@@ -138,9 +138,12 @@ async function http(c, url, init, timeoutMs = c.timeoutMs) {
 }
 
 // ---------- Gemini: thử nhiều model khi model đang quá tải / hết lượt / đã ngừng ----------
-const GEMINI_PER_TRY_MS = 30000; // mỗi model chờ tối đa
+const GEMINI_PER_TRY_MS = 20000; // mỗi model chờ tối đa (bình thường chỉ mất 1–2 giây)
 const GEMINI_TOTAL_MS = 75000; // tổng thời gian cho một yêu cầu (trước giới hạn 100 giây của Cloudflare Tunnel)
 let geminiModelCache = { at: 0, models: [] };
+// Model vừa lỗi → tạm bỏ qua, để lần sau không phải chờ lại model đang quá tải
+const geminiBadUntil = new Map();
+const COOLDOWN_MS = { 404: 24 * 3600000, 429: 10 * 60000, 503: 10 * 60000, 504: 10 * 60000, 500: 5 * 60000, 0: 2 * 60000 };
 
 /** Hỏi Google danh sách model Flash dùng được (lưu tạm 1 giờ) */
 async function geminiDiscover(c) {
@@ -169,27 +172,38 @@ async function geminiGenerate(c, kind, body) {
     tried.add(model);
     const left = deadline - Date.now();
     if (left < 3000) return undefined;
+    const t0 = Date.now();
     try {
-      return await http(c, `${c.baseUrl}/models/${encodeURIComponent(model)}:generateContent`, {
+      const data = await http(c, `${c.baseUrl}/models/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST',
         headers: { 'x-goog-api-key': c.key, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       }, Math.min(GEMINI_PER_TRY_MS, left));
+      geminiBadUntil.delete(model);
+      console.log(`[AI gemini] ${kind === 'stt' ? 'nghe' : 'phân tích'} – ${model} – ${Date.now() - t0} ms`);
+      return data;
     } catch (e) {
-      if (!(e instanceof AIError) || e.badKey || ![0, 404, 429, 500, 503, 504].includes(e.httpStatus)) throw e;
+      if (!(e instanceof AIError) || e.badKey || !(e.httpStatus in COOLDOWN_MS)) throw e;
       lastErr = e;
-      console.warn(`[AI gemini] model ${model} lỗi ${e.httpStatus} → thử model khác`);
+      geminiBadUntil.set(model, Date.now() + COOLDOWN_MS[e.httpStatus]);
+      console.warn(`[AI gemini] model ${model} lỗi ${e.httpStatus} sau ${Date.now() - t0} ms → tạm bỏ qua, thử model khác`);
       return undefined;
     }
   };
-  for (const m of configured) {
-    const data = await tryModel(m);
-    if (data !== undefined) return data;
+  const resting = (m) => (geminiBadUntil.get(m) || 0) > Date.now();
+  // 1. model trong cấu hình (bỏ qua model vừa quá tải), 2. model Flash khác do Google cung cấp
+  const discovered = async () => (await geminiDiscover(c)).filter((m) => !configured.includes(m)).slice(0, 4);
+  for (const pass of [configured.filter((m) => !resting(m)), null]) {
+    const list = pass || (await discovered()).filter((m) => !resting(m));
+    for (const m of list) {
+      if (tried.has(m)) continue;
+      const data = await tryModel(m);
+      if (data !== undefined) return data;
+    }
   }
-  let extra = 0;
-  for (const m of await geminiDiscover(c)) {
-    if (tried.has(m) || extra >= 4 || deadline - Date.now() < 3000) continue;
-    extra++;
+  // 3. mọi model đều đang "nghỉ" → vẫn thử lại các model trong cấu hình
+  for (const m of configured) {
+    if (tried.has(m)) continue;
     const data = await tryModel(m);
     if (data !== undefined) return data;
   }

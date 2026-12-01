@@ -104,6 +104,32 @@ function pickMime() {
   return types.find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported?.(t)) || '';
 }
 
+// ---------- Nhận dạng trực tiếp của trình duyệt (Chrome, Edge, Safari): miễn phí, chữ hiện ngay khi nói ----------
+interface SRResult { isFinal: boolean; 0: { transcript: string } }
+interface SREvent { resultIndex: number; results: ArrayLike<SRResult> }
+interface SRInstance {
+  lang: string; continuous: boolean; interimResults: boolean;
+  onresult: ((e: SREvent) => void) | null; onerror: ((e: { error: string }) => void) | null; onend: (() => void) | null;
+  start(): void; stop(): void; abort(): void;
+}
+function getSpeechRec(): (new () => SRInstance) | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const w = window as unknown as Record<string, (new () => SRInstance) | undefined>;
+  return w.SpeechRecognition || w.webkitSpeechRecognition;
+}
+/** Điện thoại: không ghi âm song song (có máy không cho 2 chức năng cùng dùng micro) */
+const isPhone = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+const MODE_KEY = 'voice_mode';
+type Mode = 'live' | 'ai';
+function savedMode(): Mode {
+  try {
+    const m = localStorage.getItem(MODE_KEY);
+    if (m === 'ai' || (m === 'live' && getSpeechRec())) return m;
+  } catch { /* bỏ qua */ }
+  return getSpeechRec() ? 'live' : 'ai';
+}
+const joinText = (a: string, b: string) => [a.trim(), b.trim()].filter(Boolean).join('\n');
+
 export default function VoicePurchase() {
   const { branchId, branchName } = useAuth();
   const nav = useNavigate();
@@ -123,55 +149,161 @@ export default function VoicePurchase() {
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number>();
+  const [mode, setModeState] = useState<Mode>(savedMode);
+  const [lastAudio, setLastAudio] = useState<{ blob: Blob; base: string } | null>(null); // để "Nhận dạng lại bằng AI"
+  const srRef = useRef<SRInstance | null>(null);
+  const liveOnRef = useRef(false); // đang nghe trực tiếp (trình duyệt tự dừng khi im lặng → tự bật lại)
+  const liveBaseRef = useRef(''); // nội dung có sẵn trước lần nói này
+  const liveFinalRef = useRef(''); // phần đã chốt của lần nói này
+  const liveErrRef = useRef('');
 
-  useEffect(() => () => { window.clearInterval(timerRef.current); recRef.current?.stream.getTracks().forEach((t) => t.stop()); }, []);
+  useEffect(() => () => {
+    window.clearInterval(timerRef.current);
+    liveOnRef.current = false;
+    srRef.current?.abort();
+    recRef.current?.stream.getTracks().forEach((t) => t.stop());
+  }, []);
 
   const maxSeconds = status?.maxSeconds || 120;
+  const setMode = (m: Mode) => {
+    setModeState(m);
+    try { localStorage.setItem(MODE_KEY, m); } catch { /* bỏ qua */ }
+  };
 
-  // ---------- Ghi âm ----------
+  const startTimer = (onLimit: () => void) => {
+    setSeconds(0);
+    const t0 = Date.now();
+    window.clearInterval(timerRef.current);
+    timerRef.current = window.setInterval(() => {
+      const s = Math.floor((Date.now() - t0) / 1000);
+      setSeconds(s);
+      if (s >= maxSeconds) onLimit();
+    }, 250);
+  };
+
+  /** Ghi âm bằng micro. onDone nhận file ghi âm khi dừng. */
+  const startRecorder = async (onDone: (blob: Blob) => void) => {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mime = pickMime();
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    chunksRef.current = [];
+    rec.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      onDone(new Blob(chunksRef.current, { type: (rec.mimeType || mime || 'audio/webm').split(';')[0] }));
+    };
+    rec.start(250);
+    recRef.current = rec;
+  };
+
+  // ---------- Chế độ ⚡ trực tiếp: chữ hiện ngay khi nói ----------
+  const startLive = () => {
+    const base = transcript.trim();
+    liveBaseRef.current = base;
+    liveFinalRef.current = '';
+    liveErrRef.current = '';
+    const SR = getSpeechRec()!;
+    const sr = new SR();
+    sr.lang = 'vi-VN';
+    sr.continuous = true;
+    sr.interimResults = true;
+    sr.onresult = (e) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) liveFinalRef.current += r[0].transcript.trim() + ' ';
+        else interim += r[0].transcript;
+      }
+      setTranscript(joinText(liveBaseRef.current, liveFinalRef.current + interim));
+    };
+    sr.onerror = (e) => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      liveErrRef.current =
+        e.error === 'not-allowed' || e.error === 'service-not-allowed'
+          ? 'Trình duyệt chưa cho dùng micro / nhận dạng giọng nói. Hãy cho phép micro, hoặc chuyển sang chế độ 🎯 AI.'
+          : e.error === 'network'
+            ? 'Nhận dạng của trình duyệt cần Internet và đang không kết nối được. Hãy thử chế độ 🎯 AI.'
+            : `Nhận dạng của trình duyệt bị lỗi (${e.error}). Hãy thử chế độ 🎯 AI.`;
+      liveOnRef.current = false;
+    };
+    sr.onend = () => {
+      if (liveOnRef.current) {
+        try { sr.start(); return; } catch { /* không bật lại được → kết thúc */ }
+      }
+      finishLive();
+    };
+    srRef.current = sr;
+    liveOnRef.current = true;
+    sr.start();
+    setRecording(true);
+    setLastAudio(null);
+    startTimer(stopAll);
+    // Máy tính: ghi âm song song để có thể "Nhận dạng lại bằng AI" nếu tên hàng bị nghe sai
+    if (!isPhone() && status?.enabled && 'getUserMedia' in (navigator.mediaDevices || {}) && typeof MediaRecorder !== 'undefined') {
+      startRecorder((blob) => blob.size > 1000 && setLastAudio({ blob, base })).catch(() => undefined);
+    }
+  };
+
+  const finishLive = () => {
+    window.clearInterval(timerRef.current);
+    if (recRef.current?.state === 'recording') recRef.current.stop();
+    setRecording(false);
+    const spoken = liveFinalRef.current.trim();
+    const text = joinText(liveBaseRef.current, spoken);
+    setTranscript(text);
+    if (liveErrRef.current) return setError(liveErrRef.current);
+    if (!spoken) return setError('Chưa nghe được gì. Hãy nói gần micro hơn rồi thử lại.');
+    analyze(text);
+  };
+
+  // ---------- Chế độ 🎯 AI: ghi âm rồi gửi cho AI nhận dạng ----------
+  const startAi = async () => {
+    const base = transcript.trim();
+    await startRecorder((blob) => {
+      window.clearInterval(timerRef.current);
+      setRecording(false);
+      setLastAudio(blob.size > 1000 ? { blob, base } : null);
+      sendAudio(blob, base);
+    });
+    setRecording(true);
+    startTimer(stopAll);
+  };
+
   const start = async () => {
     setError('');
+    if (mode === 'live' && getSpeechRec()) {
+      try { startLive(); } catch { setError('Không bật được nhận dạng của trình duyệt. Hãy thử chế độ 🎯 AI.'); }
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setError('Trình duyệt này không hỗ trợ ghi âm. Hãy dùng Chrome/Edge/Safari bản mới, hoặc gõ nội dung vào ô bên dưới.');
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mime = pickMime();
-      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-      chunksRef.current = [];
-      rec.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
-      rec.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        window.clearInterval(timerRef.current);
-        setRecording(false);
-        const blob = new Blob(chunksRef.current, { type: (rec.mimeType || mime || 'audio/webm').split(';')[0] });
-        sendAudio(blob);
-      };
-      rec.start(250);
-      recRef.current = rec;
-      setRecording(true);
-      setSeconds(0);
-      const t0 = Date.now();
-      timerRef.current = window.setInterval(() => {
-        const s = Math.floor((Date.now() - t0) / 1000);
-        setSeconds(s);
-        if (s >= maxSeconds) rec.state === 'recording' && rec.stop();
-      }, 250);
+      await startAi();
     } catch {
       setError('Không mở được micro. Hãy cho phép trình duyệt dùng micro (biểu tượng ổ khóa cạnh địa chỉ trang).');
     }
   };
-  const stop = () => recRef.current?.state === 'recording' && recRef.current.stop();
+  function stopAll() {
+    if (srRef.current && liveOnRef.current) {
+      liveOnRef.current = false;
+      srRef.current.stop(); // → onend → finishLive
+    } else if (recRef.current?.state === 'recording') {
+      recRef.current.stop();
+    }
+  }
+  const stop = stopAll;
 
-  const sendAudio = async (blob: Blob) => {
+  /** Gửi ghi âm cho AI nhận dạng. base: nội dung có sẵn trước lần nói này (nói thêm → nối tiếp) */
+  const sendAudio = async (blob: Blob, base: string) => {
     if (blob.size < 1000) return setError('Đoạn ghi âm quá ngắn, hãy thử lại.');
     setBusy('transcribe');
     try {
       const wav = await toWav16k(blob);
       const r = await api.upload<{ text: string }>(`/voice-intake/transcribe?branch_id=${branchId}`, wav);
       if (!r.text) throw new Error('Không nghe được nội dung, hãy nói lại rõ hơn.');
-      const text = transcript ? `${transcript.trim()}\n${r.text}` : r.text; // nói thêm → nối tiếp
+      const text = joinText(base, r.text);
       setTranscript(text);
       await analyze(text);
     } catch (e) {
@@ -283,7 +415,7 @@ export default function VoicePurchase() {
     }
   };
 
-  const reset = () => { setTranscript(''); setRows(null); setSupplierId(''); setSupplierHeard(null); setPaid(null); setNote(''); setError(''); };
+  const reset = () => { setTranscript(''); setRows(null); setLastAudio(null); setSupplierId(''); setSupplierHeard(null); setPaid(null); setNote(''); setError(''); };
 
   // ---------- Giao diện ----------
   if (status && !status.enabled) {
@@ -320,8 +452,9 @@ export default function VoicePurchase() {
           </button>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="bold">
-              {recording ? `Đang nghe... ${seconds}s / ${maxSeconds}s – bấm ■ khi nói xong`
-                : busy === 'transcribe' ? 'Đang chuyển giọng nói thành chữ...'
+              {recording
+                ? `Đang nghe... ${seconds}s / ${maxSeconds}s – ${mode === 'live' ? 'chữ hiện ngay bên dưới, ' : ''}bấm ■ khi nói xong`
+                : busy === 'transcribe' ? 'AI đang chuyển giọng nói thành chữ...'
                 : busy === 'parse' ? 'AI đang phân tích danh sách hàng...'
                 : 'Bấm 🎤 và đọc danh sách hàng nhập (nói được nhiều mặt hàng một lần)'}
             </div>
@@ -330,12 +463,27 @@ export default function VoicePurchase() {
             </div>
             {status && (
               <div className="small muted" style={{ marginTop: 2 }}>
-                AI: {status.provider} · {status.sttModel === status.llmModel ? status.sttModel : `${status.sttModel} + ${status.llmModel}`}
+                {mode === 'live' ? 'Nghe: trình duyệt · Phân tích' : 'AI'}: {status.provider}
+                {mode === 'ai' && ` · ${status.sttModel === status.llmModel ? status.sttModel : `${status.sttModel} + ${status.llmModel}`}`}
                 {status.fallbacks?.length ? ` · dự phòng: ${status.fallbacks.join(', ')}` : ''}
               </div>
             )}
-
           </div>
+        </div>
+        <div className="voice-modes" role="radiogroup" aria-label="Cách nhận dạng giọng nói">
+          <button
+            role="radio"
+            aria-checked={mode === 'live'}
+            className={mode === 'live' ? 'active' : ''}
+            disabled={!getSpeechRec() || recording || !!busy}
+            onClick={() => setMode('live')}
+            title={getSpeechRec() ? '' : 'Trình duyệt này không hỗ trợ – hãy dùng Chrome, Edge hoặc Safari'}
+          >
+            ⚡ Nhanh <span>chữ hiện ngay khi nói (trình duyệt)</span>
+          </button>
+          <button role="radio" aria-checked={mode === 'ai'} className={mode === 'ai' ? 'active' : ''} disabled={recording || !!busy} onClick={() => setMode('ai')}>
+            🎯 Chính xác <span>AI nghe sau khi nói xong (mã phụ tùng, tên khó)</span>
+          </button>
         </div>
         <div className="field" style={{ marginTop: 12 }}>
           <label>Nội dung nhận được (có thể sửa hoặc gõ trực tiếp, rồi bấm Phân tích)</label>
@@ -345,6 +493,11 @@ export default function VoicePurchase() {
           <button className="btn primary" disabled={!!busy || recording || !transcript.trim()} onClick={() => analyze()}>
             {busy === 'parse' ? 'Đang phân tích...' : '✨ Phân tích'}
           </button>
+          {mode === 'live' && lastAudio && !recording && (
+            <button className="btn" disabled={!!busy} onClick={() => sendAudio(lastAudio.blob, lastAudio.base)} title="Gửi lại đoạn vừa nói cho AI nghe – chính xác hơn với mã phụ tùng, tên riêng">
+              {busy === 'transcribe' ? 'AI đang nghe lại...' : '🎯 Nhận dạng lại bằng AI'}
+            </button>
+          )}
           {(transcript || rows) && <button className="btn" disabled={!!busy || recording} onClick={reset}>Làm lại từ đầu</button>}
         </div>
         {error && <div className="alert" style={{ marginTop: 10 }}>{error}</div>}

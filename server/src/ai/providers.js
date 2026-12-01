@@ -17,8 +17,9 @@ export const PROVIDERS = {
     keyEnvs: ['GEMINI_API_KEY'],
     // Danh sách model thử lần lượt (cách nhau dấu phẩy). Dùng tên "-latest" để luôn trỏ tới bản mới nhất.
     // Model đang quá tải / hết lượt / đã ngừng → tự thử model sau, rồi tự hỏi Google các model Flash khác.
-    sttModel: 'gemini-flash-lite-latest,gemini-flash-latest',
-    llmModel: 'gemini-flash-lite-latest,gemini-flash-latest',
+    // Bản "lite" nhanh nhất (~1,5 giây cho 20 giây ghi âm) và ít bị quá tải; dự phòng tự tìm các bản lite khác.
+    sttModel: 'gemini-flash-lite-latest',
+    llmModel: 'gemini-flash-lite-latest',
   },
   cloudflare: {
     label: 'Cloudflare Workers AI (gói miễn phí)',
