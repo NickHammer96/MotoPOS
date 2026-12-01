@@ -2,6 +2,7 @@ import { createContext, FormEvent, ReactNode, useCallback, useContext, useEffect
 import { Navigate } from 'react-router-dom';
 import { api, Branch, setBranchHeader, User } from '../api';
 import { isStrong } from '../passwordPolicy';
+import { WheelIcon } from './Logo';
 import { PasswordField } from './PasswordField';
 import { Modal, toast } from './ui';
 
@@ -160,9 +161,7 @@ function AuthShell({ title, subtitle, children }: { title: string; subtitle?: st
       <div className="auth-card">
         <div className="auth-logo">
           <span className="logo-mark big">
-            <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden>
-              <path d="M12 4h8v8h8v8h-8v8h-8v-8H4v-8h8z" fill="#fff" />
-            </svg>
+            <WheelIcon size={30} color="#fff" hole="#ea580c" />
           </span>
           <span>MotoPOS</span>
         </div>
