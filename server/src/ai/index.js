@@ -99,14 +99,16 @@ export function aiPublicInfo() {
 }
 
 // ---------- Gọi HTTP chung ----------
-async function http(c, url, init) {
+async function http(c, url, init, timeoutMs = c.timeoutMs) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), c.timeoutMs);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res;
   try {
     res = await fetch(url, { ...init, signal: ctrl.signal });
   } catch (e) {
-    throw new AIError(502, e.name === 'AbortError' ? 'Dịch vụ AI phản hồi quá lâu, vui lòng thử lại' : 'Không kết nối được dịch vụ AI', { retryable: true });
+    const err = new AIError(502, e.name === 'AbortError' ? 'Dịch vụ AI phản hồi quá lâu, vui lòng thử lại' : 'Không kết nối được dịch vụ AI', { retryable: true });
+    err.httpStatus = e.name === 'AbortError' ? 504 : 0;
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -122,19 +124,83 @@ async function http(c, url, init) {
     console.error(`[AI ${c.provider}] ${res.status}:`, text.slice(0, 500));
     const msg = JSON.stringify(data || text).toLowerCase();
     const badKey = res.status === 401 || res.status === 403 || /api_key_invalid|api key not valid|invalid api key|authentication/.test(msg);
-    if (badKey) throw new AIError(502, 'Khóa API của dịch vụ AI không hợp lệ', { retryable: true });
-    if (res.status === 429) throw new AIError(429, 'Đã dùng hết lượt miễn phí của dịch vụ AI trong lúc này, vui lòng thử lại sau ít phút', { retryable: true });
-    if (res.status === 413) throw new AIError(413, 'File ghi âm quá lớn');
-    throw new AIError(502, `Dịch vụ AI báo lỗi (${res.status})`, { retryable: res.status >= 500 || res.status === 404 || res.status === 400 });
+    let err;
+    if (badKey) err = new AIError(502, 'Khóa API của dịch vụ AI không hợp lệ', { retryable: true });
+    else if (res.status === 429) err = new AIError(429, 'Đã dùng hết lượt miễn phí của dịch vụ AI trong lúc này, vui lòng thử lại sau ít phút', { retryable: true });
+    else if (res.status === 413) err = new AIError(413, 'File ghi âm quá lớn');
+    else if (res.status === 503) err = new AIError(503, 'Dịch vụ AI đang quá tải, vui lòng thử lại sau ít phút', { retryable: true });
+    else err = new AIError(502, `Dịch vụ AI báo lỗi (${res.status})`, { retryable: res.status >= 500 || res.status === 404 || res.status === 400 });
+    err.httpStatus = res.status;
+    err.badKey = badKey;
+    throw err;
   }
   return data;
+}
+
+// ---------- Gemini: thử nhiều model khi model đang quá tải / hết lượt / đã ngừng ----------
+const GEMINI_PER_TRY_MS = 30000; // mỗi model chờ tối đa
+const GEMINI_TOTAL_MS = 75000; // tổng thời gian cho một yêu cầu (trước giới hạn 100 giây của Cloudflare Tunnel)
+let geminiModelCache = { at: 0, models: [] };
+
+/** Hỏi Google danh sách model Flash dùng được (lưu tạm 1 giờ) */
+async function geminiDiscover(c) {
+  if (Date.now() - geminiModelCache.at < 3600000) return geminiModelCache.models;
+  try {
+    const data = await http(c, `${c.baseUrl}/models?pageSize=200`, { headers: { 'x-goog-api-key': c.key } }, 10000);
+    const models = (data?.models || [])
+      .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+      .map((m) => String(m.name).replace(/^models\//, ''))
+      .filter((n) => /flash/.test(n) && !/image|tts|live|audio|embed|exp|omni|thinking|-\d{2}-\d{2}/.test(n))
+      // ưu tiên bản chính thức (không preview), bản "lite" nhẹ và ít quá tải, rồi bản mới hơn
+      .sort((a, b) => (/preview/.test(a) - /preview/.test(b)) || (/lite/.test(b) - /lite/.test(a)) || b.localeCompare(a, 'en', { numeric: true }));
+    geminiModelCache = { at: Date.now(), models };
+  } catch {
+    geminiModelCache = { at: Date.now() - 3000000, models: [] }; // thử lại sau ~10 phút
+  }
+  return geminiModelCache.models;
+}
+
+async function geminiGenerate(c, kind, body) {
+  const configured = String(kind === 'stt' ? c.sttModel : c.llmModel).split(',').map((s) => s.trim()).filter(Boolean);
+  const deadline = Date.now() + GEMINI_TOTAL_MS;
+  const tried = new Set();
+  let lastErr;
+  const tryModel = async (model) => {
+    tried.add(model);
+    const left = deadline - Date.now();
+    if (left < 3000) return undefined;
+    try {
+      return await http(c, `${c.baseUrl}/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': c.key, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }, Math.min(GEMINI_PER_TRY_MS, left));
+    } catch (e) {
+      if (!(e instanceof AIError) || e.badKey || ![0, 404, 429, 500, 503, 504].includes(e.httpStatus)) throw e;
+      lastErr = e;
+      console.warn(`[AI gemini] model ${model} lỗi ${e.httpStatus} → thử model khác`);
+      return undefined;
+    }
+  };
+  for (const m of configured) {
+    const data = await tryModel(m);
+    if (data !== undefined) return data;
+  }
+  let extra = 0;
+  for (const m of await geminiDiscover(c)) {
+    if (tried.has(m) || extra >= 4 || deadline - Date.now() < 3000) continue;
+    extra++;
+    const data = await tryModel(m);
+    if (data !== undefined) return data;
+  }
+  throw lastErr || new AIError(503, 'Dịch vụ AI đang quá tải, vui lòng thử lại sau ít phút', { retryable: true });
 }
 
 const EXT = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'mp4', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/x-m4a': 'm4a', 'audio/m4a': 'm4a', 'audio/aac': 'm4a', 'audio/flac': 'flac' };
 const STT_INSTRUCTION = (hint) =>
   'Chép lại CHÍNH XÁC lời nói tiếng Việt trong đoạn ghi âm thành văn bản. Viết số bằng chữ số. ' +
   'Chỉ trả về nội dung lời nói, không thêm giải thích. Nếu không nghe được gì thì trả về chuỗi rỗng.' +
-  (hint ? `\nTên hàng có thể xuất hiện: ${hint}` : '');
+  (hint ? `\nTên hàng có thể xuất hiện (tên nước ngoài thường được đọc theo kiểu phiên âm tiếng Việt; nếu cách đọc gần giống tên nào thì viết đúng tên đó, nếu không thì chép đúng âm nghe được): ${hint}` : '');
 
 // ---------- Adapters: mỗi kiểu API một cách gọi ----------
 const ADAPTERS = {
@@ -168,25 +234,17 @@ const ADAPTERS = {
 
   gemini: {
     async transcribe(c, audio, type, opts) {
-      const data = await http(c, `${c.baseUrl}/models/${encodeURIComponent(c.sttModel)}:generateContent`, {
-        method: 'POST',
-        headers: { 'x-goog-api-key': c.key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ inline_data: { mime_type: type, data: Buffer.from(audio).toString('base64') } }, { text: STT_INSTRUCTION(opts.prompt) }] }],
-          generationConfig: { temperature: 0 },
-        }),
+      const data = await geminiGenerate(c, 'stt', {
+        contents: [{ role: 'user', parts: [{ inline_data: { mime_type: type, data: Buffer.from(audio).toString('base64') } }, { text: STT_INSTRUCTION(opts.prompt) }] }],
+        generationConfig: { temperature: 0 },
       });
       return geminiText(data);
     },
     async chat(c, system, user) {
-      const data = await http(c, `${c.baseUrl}/models/${encodeURIComponent(c.llmModel)}:generateContent`, {
-        method: 'POST',
-        headers: { 'x-goog-api-key': c.key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] },
-          contents: [{ role: 'user', parts: [{ text: user }] }],
-          generationConfig: { temperature: 0, responseMimeType: 'application/json' },
-        }),
+      const data = await geminiGenerate(c, 'llm', {
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: 'user', parts: [{ text: user }] }],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json' },
       });
       return geminiText(data);
     },

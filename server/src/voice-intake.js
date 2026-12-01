@@ -220,7 +220,10 @@ ${fields}
   "supplier": string|null – tên nhà cung cấp nếu được nhắc tới,
   "notes": string|null – ghi chú khác nếu có
 }
-Quy tắc: không bịa thông tin không được nói; không gộp các mặt hàng khác nhau; giữ đúng thứ tự người dùng nói; chỉ trả JSON, không giải thích.
+Quy tắc:
+- TUYỆT ĐỐI không bịa: không đổi sang một tên hàng khác mà người dùng không nói. Tên nước ngoài có thể bị nhận diện thành phiên âm tiếng Việt (VD: "pa ra xê ta mon" = Paracetamol, "sờ mét ta" = Smecta); chỉ ghi tên trong DANH MỤC khi cách đọc gần giống tên đó. Không chắc chắn thì GIỮ NGUYÊN chữ nghe được – người dùng sẽ tự chọn lại.
+- Không gộp các mặt hàng khác nhau; giữ đúng thứ tự người dùng nói.
+- Chỉ trả JSON, không giải thích.
 Ví dụ câu nói: "${PROFILE.exampleSpeech}"
 ĐƠN VỊ thường dùng: ${units || '(chưa có)'}
 DANH MỤC hàng hiện có: ${names || '(chưa có hàng nào)'}`;

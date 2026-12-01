@@ -15,9 +15,10 @@ export const PROVIDERS = {
     free: true,
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     keyEnvs: ['GEMINI_API_KEY'],
-    // "gemini-flash-latest" luôn trỏ tới bản Flash mới nhất (gói miễn phí), tránh lỗi khi model cũ bị gỡ
-    sttModel: 'gemini-flash-latest',
-    llmModel: 'gemini-flash-latest',
+    // Danh sách model thử lần lượt (cách nhau dấu phẩy). Dùng tên "-latest" để luôn trỏ tới bản mới nhất.
+    // Model đang quá tải / hết lượt / đã ngừng → tự thử model sau, rồi tự hỏi Google các model Flash khác.
+    sttModel: 'gemini-flash-lite-latest,gemini-flash-latest',
+    llmModel: 'gemini-flash-lite-latest,gemini-flash-latest',
   },
   cloudflare: {
     label: 'Cloudflare Workers AI (gói miễn phí)',

@@ -91,6 +91,14 @@ async function toWav16k(blob: Blob): Promise<Blob> {
   }
 }
 
+/** Lỗi mạng của trình duyệt ("Failed to fetch") → câu dễ hiểu */
+function errText(e: unknown) {
+  const m = (e as Error)?.message || String(e);
+  return /failed to fetch|networkerror|load failed|network request failed/i.test(m)
+    ? 'Mất kết nối tới máy chủ (mạng chập chờn hoặc phần mềm đang khởi động lại). Vui lòng thử lại.'
+    : m;
+}
+
 function pickMime() {
   const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
   return types.find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported?.(t)) || '';
@@ -167,7 +175,7 @@ export default function VoicePurchase() {
       setTranscript(text);
       await analyze(text);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errText(e));
     } finally {
       setBusy('');
     }
@@ -205,7 +213,7 @@ export default function VoicePurchase() {
       if (a.notes) setNote(a.notes);
       if (a.lines.length === 0) setError('Không tìm thấy mặt hàng nào trong nội dung. Hãy nói rõ tên hàng và số lượng.');
     } catch (e) {
-      setError((e as Error).message);
+      setError(errText(e));
     } finally {
       setBusy('');
     }
@@ -268,8 +276,8 @@ export default function VoicePurchase() {
       toast(`Đã nhập kho – phiếu ${p.code}`);
       nav('/purchases');
     } catch (e) {
-      setError((e as Error).message);
-      toast((e as Error).message, true);
+      setError(errText(e));
+      toast(errText(e), true);
     } finally {
       setBusy('');
     }
