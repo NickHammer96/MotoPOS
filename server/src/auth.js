@@ -302,7 +302,7 @@ usersRouter.delete('/:id', (req, res) => {
     throw new HttpError(400, 'Phải còn ít nhất một tài khoản chủ cửa hàng đang hoạt động');
   }
   const used = db.prepare('SELECT (SELECT COUNT(*) FROM invoices WHERE user_id = ?) + (SELECT COUNT(*) FROM purchases WHERE user_id = ?) AS n').get(id, id).n;
-  if (used > 0) throw new HttpError(400, 'Tài khoản này đã có hóa đơn / phiếu nhập nên không xóa được. Hãy bấm Sửa → bỏ chọn "Đang hoạt động" để khóa tài khoản.');
+  if (used > 0) throw new HttpError(400, 'Tài khoản này đã có hóa đơn / phiếu nhập nên không xóa được. Hãy bấm Sửa → bỏ chọn "Cho phép đăng nhập" để khóa tài khoản.');
   db.prepare('DELETE FROM users WHERE id = ?').run(id);
   res.json({ ok: true });
 });
