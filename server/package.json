@@ -10,7 +10,7 @@
     "reset-password": "node src/reset-password.js"
   },
   "dependencies": {
-    "better-sqlite3": "11.8.1",
+    "better-sqlite3": "13.2.0",
     "express": "4.21.2"
   }
 }
